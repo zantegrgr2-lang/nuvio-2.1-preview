@@ -4583,8 +4583,19 @@ int ajustes_det_espaco(void) { int v = valor[AJ_DET_ESPACO]; return v >= 0 && v 
 // (inclusive o Automatico pelo tamanho do painel) e a Escala do texto saem
 // dos Ajustes. Fatores fracionarios redimensionavam a tela inteira e deixavam
 // bordas e imagens serrilhadas. Os valores gravados ficam, sem efeito.
-float ajustes_escala_texto(void) { return 1.0f; }
-float ajustes_tamanho_ui(void) { (void)tamanhoUiAutomatico; return 1.0f; }
+static const float ESCALA_TEXTO_F[] = { 0.85f, 0.90f, 1.0f, 1.10f, 1.20f, 1.30f };
+float ajustes_escala_texto(void) {
+  int v = valor[AJ_ESCALA_TEXTO];
+  if (v < 0 || v >= (int)(sizeof ESCALA_TEXTO_F / sizeof *ESCALA_TEXTO_F)) v = ESCALA_TEXTO_PADRAO;
+  return ESCALA_TEXTO_F[v];
+}
+float ajustes_tamanho_ui(void) {
+  /* 0:100 1:120 2:130 3:150 4:80 5:85 6:90 7:115 8:Auto */
+  static const float F[] = { 1.0f, 1.2f, 1.3f, 1.5f, 0.8f, 0.85f, 0.9f, 1.15f, 1.0f };
+  int v = valor[AJ_TAMANHO_UI];
+  if (v == UI_SIZE_AUTO || v < 0 || v >= (int)(sizeof F / sizeof *F)) return tamanhoUiAutomatico();
+  return F[v];
+}
 #ifdef AJUSTES_TESTE
 static int ajEscalaTestePct;
 void ajustes_teste_escala(int percentual) {
@@ -4601,9 +4612,8 @@ static float ajEscalaBase(void) {
 #ifdef AJUSTES_TESTE
   if (ajEscalaTestePct) return ajEscalaTestePct / 100.0f;
 #endif
-  // Sem escala de usuario (dono, 14/12/2026): o painel de Ajustes fica a 100%.
-  (void)F; (void)v;
-  return 1.0f;
+  if (v < 0 || v >= (int)(sizeof F / sizeof *F)) v = 2;
+  return F[v];
 }
 float ajustes_tamanho_ajustes(void) {
   float s = ajEscalaBase() * gfx_escala_txt();
