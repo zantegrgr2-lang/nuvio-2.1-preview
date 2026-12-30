@@ -600,7 +600,7 @@ static void ajToqueBotoes(float direita, float yc, float a) {
 // profundos, dinamicas e a Textura —, o mockup a 1,15x (a linha da v2 e
 // mais larga que a do mockup das cores).
 #define AJ_REGUA_FILA 72.0f
-#define AJ_REGUA_H (4.0f * AJ_REGUA_FILA + 4.0f)
+#define AJ_REGUA_H (5.0f * AJ_REGUA_FILA + 4.0f)
 #define AJ2_FUNDO_BAIXO 237.75f   // 4 + cartao (10 + 150,75 + 10 + 29 + 10) + 24
 static int aj2FocoNaLista(int i) { return i == focoItem && !focoIndice && !uxCabLayout && uxIndice >= 2; }
 // A REGUA EM FILEIRAS: a ordem da TELA (ajustes.c, REGUA_*); o valor gravado
@@ -617,16 +617,18 @@ static const int *ajReguaFila(int op, int f, int *n) {
     return cores;
   }
   static const int TX[2] = { AJ_TEMA_TEXTURA, AJ_TEMA_TEXTURA_SUTIL };
+  static const int TC[1] = { AJ_TEMA_CUSTOM };
   switch (f) {
     case 0:  *n = 9; return REGUA_CLAROS;
     case 1:  *n = 9; return REGUA_PROFUNDOS;
     case 2:  *n = 3; return REGUA_DIN;
-    default: *n = 2; return TX;
+    case 3:  *n = 2; return TX;
+    default: *n = 1; return TC; /* Personalizada */
   }
 }
 static int ajReguaOnde(int op, int v, int *col) {
   int f, k, n;
-  for (f = 0; f < (op == AJ_FUNDO_DIN_COR ? 2 : 4); f++) {
+  for (f = 0; f < (op == AJ_FUNDO_DIN_COR ? 2 : 5); f++) {
     const int *L = ajReguaFila(op, f, &n);
     for (k = 0; k < n; k++) if (L[k] == v) { *col = k; return f; }
   }
@@ -634,7 +636,7 @@ static int ajReguaOnde(int op, int v, int *col) {
 }
 static int ajReguaMover(int op, int v, int dx, int dy) {
   int col, f = ajReguaOnde(op, v, &col), n;
-  int ultima = op == AJ_FUNDO_DIN_COR ? 1 : 3;
+  int ultima = op == AJ_FUNDO_DIN_COR ? 1 : 4;
   const int *L;
   f += dy;
   if (f < 0) f = 0;
@@ -651,7 +653,8 @@ static int ajTemaNovo(int v) { return v >= 16 && v <= 21; }
 static float aj2BolinhaK = 1.0f;   // escala (o blade da paleta do Palco: 9 por fileira em 500)
 static void aj2Bolinha(int v, float cx, float cy, float f, float gravada, int eAcento, float a) {
   float r, g, b, d = (56.0f + 10.0f * f) * aj2BolinhaK;
-  corDeHex(TEMA_ACENTO[v].fill, &r, &g, &b);
+  if (v == AJ_TEMA_CUSTOM) { customAccentRgb(&r, &g, &b); }
+  else { corDeHex(TEMA_ACENTO[v].fill, &r, &g, &b); }
   if (f > 0.004f) {
     gfx_rect((GfxRect){ cx - d * 0.5f - 14, cy - d * 0.5f, d + 28, d + 34 }, 0, GFX_SOMBRA, 1, 0, 0, 0.5f, 0, 0, 0, 0.5f * f * a);
     gfx_cor((GfxRect){ cx - d * 0.5f - 6, cy - d * 0.5f - 6, d + 12, d + 12 }, 0.5f, GFX_TOK_RGB(NV_C_GLASS_FG), 0.92f * f * a);
@@ -659,7 +662,13 @@ static void aj2Bolinha(int v, float cx, float cy, float f, float gravada, int eA
   }
   gfx_cor((GfxRect){ cx - d * 0.5f, cy - d * 0.5f, d, d }, 0.5f, r, g, b, a);
   if (gravada > 0.004f) {
-    unsigned tinta = eAcento ? tintaAcentoFixo(v) : GFX_CINZA_RGB(TEMA_ACENTO[v].fam == 'c' ? 18 : 255);
+    unsigned tinta;
+    if (v == AJ_TEMA_CUSTOM) {
+      float tr, tg, tb; ajustes_acento_tinta(&tr,&tg,&tb);
+      tinta = (ajustes_acento_tinta(NULL,NULL,NULL) > 0.5f) ? GFX_CINZA_RGB(255) : GFX_CINZA_RGB(18);
+    } else {
+      tinta = eAcento ? tintaAcentoFixo(v) : GFX_CINZA_RGB(TEMA_ACENTO[v].fam == 'c' ? 18 : 255);
+    }
     gfx_icone((GfxRect){ cx - 12, cy - 12, 24, 24 }, "aj_check", GFX_RGB_NORMALIZADO(tinta), a * gravada);
   }
   if (ajTemaNovo(v)) {   // as seis novas: o ponto claro no canto
@@ -698,7 +707,7 @@ static void aj2Regua(int op, GfxRect ln, float y, float a) {
   if (kcol > 176.0f) kcol = 176.0f;
   if (kcol < 150.0f) kcol = 150.0f;
   bx = kx + kcol;
-  for (f = 0; f < (op == AJ_FUNDO_DIN_COR ? 2 : 4); f++) {
+  for (f = 0; f < (op == AJ_FUNDO_DIN_COR ? 2 : 5); f++) {
     const int *L = ajReguaFila(op, f, &n);
     float cy = y + f * AJ_REGUA_FILA + 32.0f, px = bx;
     // Em ingles/Montserrat "ONLY ON THIS TV" passava dos 150 da coluna e
