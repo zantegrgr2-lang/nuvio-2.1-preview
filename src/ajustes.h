@@ -302,6 +302,8 @@ void ajustes_log_vazar(void);   // imprime as rajadas de mudanca paradas (a cada
 // ajustes.c para o motivo de nao ser a paleta inteira. Branco e o padrao, que
 // e exatamente o anel que sempre existiu.
 void ajustes_acento(float *r, float *g, float *b);
+int  ajustes_cor_custom_rgb(int *r, int *g, int *b);
+void ajustes_definir_cor_custom(int r, int g, int b);
 // Entrada sem perfil (Fluxo 00): usa NV_C_ACCENT no tema nao escolhido e
 // preserva os temas fixos. Comecar e Perfis exigem tinta com contraste de 4,5:1.
 // Passe 0 para sair. Devolve o estado anterior.
