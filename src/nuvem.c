@@ -1,4 +1,4 @@
-#include "nuvem.h"
+﻿#include "nuvem.h"
 #include "rede.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,7 +36,7 @@ static char simklCliente[200] = NV_SIMKL_CLIENT_ID;
 static char simklApp[80] = NV_SIMKL_APP;
 
 // Freio: instante (em segundos) ate quando ninguem tenta, e quantas falhas
-// seguidas ja aconteceram. O intervalo dobra a cada falha ate o teto — o mesmo
+// seguidas ja aconteceram. O intervalo dobra a cada falha ate o teto β€” o mesmo
 // desenho do syncBackoffPolicy do web.
 #define FREIO_MIN   5
 #define FREIO_MAX 300
@@ -66,6 +66,13 @@ int nuvem_configurar(const char *dirArte) {
   // normaliza a base do mesmo jeito.
   { char *fim = url + strlen(url);
     while (fim > url && fim[-1] == '/') *--fim = 0; }
+  // Se a URL vier como .../auth/v1 (comum em configs), remove para evitar
+  // duplicar /auth/v1/... ao montar endpoints (o codigo anexa os paths).
+  { size_t n = strlen(url);
+    const char *suf = "/auth/v1";
+    size_t m = strlen(suf);
+    if (n >= m && strcmp(url + n - m, suf) == 0) url[n - m] = 0;
+    while (n > 0 && url[n - 1] == '/') url[--n] = 0; }
   { char *fim = baseLogin + strlen(baseLogin);
     while (fim > baseLogin && fim[-1] == '/') *--fim = 0; }
 
@@ -213,3 +220,4 @@ void nuvem_ok(void) {
 int nuvem_freio_ativo(void) {
   return freioAte > (long)time(NULL);
 }
+

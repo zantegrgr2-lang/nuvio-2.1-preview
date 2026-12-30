@@ -48,7 +48,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -131,6 +131,9 @@ jobs:
         env:
           PROPS: ${{ secrets.LOCAL_PROPERTIES || secrets.NUVIO_LOCAL_PROPERTIES }}
           RELEASE_RUN: ${{ github.workflow == 'Release' }}
+          NUVIO_PUBLIC_SUPABASE_URL: ${{ vars.NUVIO_SUPABASE_URL }}
+          NUVIO_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NUVIO_SUPABASE_ANON_KEY }}
+          NUVIO_PUBLIC_TV_LOGIN_WEB_BASE_URL: ${{ vars.TV_LOGIN_WEB_BASE_URL }}
         run: |
           if [ -n "$PROPS" ]; then
             printf '%s\n' "$PROPS" > local.properties
@@ -140,11 +143,20 @@ jobs:
               [ "$linha" != "$v" ] && [ -n "$v" ] && echo "::add-mask::$v"
             done < local.properties
             echo "local.properties from the secret ($(grep -c '=' local.properties) keys)"
-            grep -q '^NUVIO_SUPABASE_URL=.' local.properties || echo "::warning::the secret has no NUVIO_SUPABASE_URL: login stays off"
+          elif [ -n "$NUVIO_PUBLIC_SUPABASE_URL" ] && [ -n "$NUVIO_PUBLIC_SUPABASE_ANON_KEY" ]; then
+            {
+              echo "NUVIO_SUPABASE_URL=$NUVIO_PUBLIC_SUPABASE_URL"
+              echo "NUVIO_SUPABASE_ANON_KEY=$NUVIO_PUBLIC_SUPABASE_ANON_KEY"
+              [ -n "$NUVIO_PUBLIC_TV_LOGIN_WEB_BASE_URL" ] && echo "TV_LOGIN_WEB_BASE_URL=$NUVIO_PUBLIC_TV_LOGIN_WEB_BASE_URL"
+            } > local.properties
+            echo "local.properties from public repo vars"
           elif [ "$RELEASE_RUN" = true ]; then
             echo "::error::no LOCAL_PROPERTIES secret: a release build needs the server keys"; exit 1
           else
             echo "::warning::no LOCAL_PROPERTIES secret: the APK has no server keys (test build only)"
+          fi
+          if [ -f local.properties ]; then
+            grep -q '^NUVIO_SUPABASE_URL=.' local.properties || echo "::warning::the build has no NUVIO_SUPABASE_URL: login stays off"
           fi
 
       - name: Release signing key (optional)
@@ -238,6 +250,23 @@ jobs:
           name: NuvioApk
           path: build/android/Nuvio-*.apk
           if-no-files-found: error
+
+      - name: Publish APK to GitHub Release (latest)
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="latest-${GITHUB_REF_NAME//\//-}"
+          TITLE="Nuvio APK (${GITHUB_REF_NAME})"
+          NOTES="Automated APK build from ${GITHUB_SHA} on ${GITHUB_REF_NAME}."
+          # Recreate/update a rolling prerelease for this branch so the APK is downloadable.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" build/android/Nuvio-*.apk --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --prerelease
+          else
+            gh release create "$TAG" build/android/Nuvio-*.apk --title "$TITLE" --notes "$NOTES" --prerelease --target "$GITHUB_SHA"
+          fi
 
       # After the upload: a failing upstream test is reported but does not hold back the APK.
       - name: Android unit tests

@@ -500,10 +500,23 @@ static int uxEvento(SDL_Keycode k) {
     // NA LINHA (segmentado, interruptor, cor de destaque): as setas laterais
     // movem o valor pendente; nao ha rodape de "Restaurar padrao" ali.
     // A REGUA DA COR: ← → na fileira, ↑ ↓ entre as fileiras (claros,
-    // profundos, dinamicas, Textura), na ordem da tela.
+    // profundos, dinamicas, Textura, Personalizada), na ordem da tela.
+    // Personalizada: UP/DOWN escolhe canal R/G/B, LEFT/RIGHT ajusta o valor.
     if (ajPaleta(uxOp) && ajEmLinha(uxOp) && uxEditor == 1 &&
         (uxOp != AJ_TEMA || triBladeLayout()) &&
         (k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_UP || k == SDLK_DOWN)) {
+      if (uxOp == AJ_TEMA && uxPendente == AJ_TEMA_CUSTOM) {
+        if (k == SDLK_LEFT || k == SDLK_RIGHT) {
+          int delta = (k == SDLK_RIGHT) ? 5 : -5;
+          int v = (int)customAccent[customAccentCanal] + delta;
+          if (v < 0) v = 0; if (v > 255) v = 255;
+          customAccent[customAccentCanal] = (unsigned char)v;
+          return 1;
+        }
+        if (k == SDLK_UP && customAccentCanal > 0) { customAccentCanal--; return 1; }
+        if (k == SDLK_DOWN && customAccentCanal < 2) { customAccentCanal++; return 1; }
+        /* nas bordas, cai para a navegacao normal da regua */
+      }
       uxPendente = ajReguaMover(uxOp, uxPendente, k == SDLK_RIGHT ? 1 : k == SDLK_LEFT ? -1 : 0,
                                 k == SDLK_DOWN ? 1 : k == SDLK_UP ? -1 : 0);
       return 1;
