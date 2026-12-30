@@ -1649,6 +1649,7 @@ static const AcentoFixo TEMA_ACENTO[] = {
   { 0x6468d9, 0xbec6fe, 0xb0b4cd, 0x404488, 'p' },   // 21 Índigo
   { 0, 0, 0, 0, 0 },                                 // 22 Textura
   { 0, 0, 0, 0, 0 },                                 // 23 Textura sutil
+  { 0, 0, 0, 0, 0 },                                 // 24 Personalizada (RGB em customAccent)
 };
 #define AJ_N_TEMAS 12   // os da conta (W_TEMA)
 // OS DINAMICOS (cor viva, corviva.h) vem DEPOIS dos doze da conta, e a posicao
@@ -1664,7 +1665,8 @@ static const AcentoFixo TEMA_ACENTO[] = {
 #define AJ_TEMA_IMERSIVA    (AJ_N_TEMAS + 3)
 #define AJ_TEMA_TEXTURA     22
 #define AJ_TEMA_TEXTURA_SUTIL 23
-#define AJ_N_TEMAS_OPC      24
+#define AJ_TEMA_CUSTOM      24
+#define AJ_N_TEMAS_OPC      25
 #define AJ_TEMA_SEGURO      AJ_N_TEMAS_OPC
 // RESERVA (dono, 22/11/2026: "dinamico, rosa padrao"): onde o tema dinamico
 // nao roda (perfil seguro, indice de outra versao), o realce cai no Rosa, nao
@@ -1677,7 +1679,7 @@ static const char *V_TEMA[] = {
   "Rosa", "Dourado", "Jade", "Ouro rosé", "Azul ártico", "Grafite",
   "Da arte", "Dinâmica estilizada", "Gradiente", "Imersiva",
   "Champagne", "Sálvia", "Lavanda", "Vinho", "Petróleo", "Índigo",
-  "Textura", "Textura sutil", "Modo seguro ligado"
+  "Textura", "Textura sutil", "Personalizada", "Modo seguro ligado"
 };
 _Static_assert(sizeof V_TEMA / sizeof *V_TEMA == AJ_N_TEMAS_OPC + 1,
                "V_TEMA: um nome por acento e um para o perfil seguro");
@@ -4364,6 +4366,25 @@ static int temaEmReserva(void) {
 // sobe para a conta e a conta nao o desfaz (ajustes_aplicar_blob,
 // ajustes_mesclar_blob).
 static int temaLocal(void) { return valor[AJ_TEMA] >= AJ_N_TEMAS && valor[AJ_TEMA] <= AJ_TEMA_SEGURO; }
+
+/* Cor personalizada (local). */
+static unsigned char customAccent[3] = { 200, 60, 135 };
+static int customAccentCanal = 0; /* 0=R 1=G 2=B */
+static int temaCustom(void) { return valor[AJ_TEMA] == AJ_TEMA_CUSTOM; }
+static void customAccentRgb(float *r, float *g, float *b) {
+  if (r) *r = customAccent[0] / 255.0f;
+  if (g) *g = customAccent[1] / 255.0f;
+  if (b) *b = customAccent[2] / 255.0f;
+}
+int ajustes_cor_custom_rgb(int *r, int *g, int *b) {
+  if (r) *r = customAccent[0]; if (g) *g = customAccent[1]; if (b) *b = customAccent[2];
+  return valor[AJ_TEMA] == AJ_TEMA_CUSTOM;
+}
+void ajustes_definir_cor_custom(int r, int g, int b) {
+  customAccent[0] = (unsigned char)(r < 0 ? 0 : r > 255 ? 255 : r);
+  customAccent[1] = (unsigned char)(g < 0 ? 0 : g > 255 ? 255 : g);
+  customAccent[2] = (unsigned char)(b < 0 ? 0 : b > 255 ? 255 : b);
+}
 int ajustes_cor_viva(void) {
   if (SEGURO) return CORVIVA_DESLIGADA;   // qualquer tema dinamico: a cor viva anima a arte inteira
   return valor[AJ_TEMA] == AJ_TEMA_DINAMICA   ? (valor[AJ_ARTE_TOM] == 1 ? CORVIVA_SIMPLES_CLARO : CORVIVA_SIMPLES)
@@ -5090,6 +5111,7 @@ void ajustes_acento(float *r, float *g, float *b) {
   int i = valor[AJ_TEMA];
   if (acentoEntradaPadrao()) { corDeHex(NV_C_ACCENT >> 8, r, g, b); return; }
   if (temaEmReserva()) i = AJ_TEMA_RESERVA;
+  else if (temaCustom()) { customAccentRgb(r, g, b); return; }
   else if (temaDinamico()) { corviva_acento(r, g, b); return; }
   if (i < 0 || i >= AJ_N_TEMAS_OPC || !TEMA_ACENTO[i].fam) i = AJ_TEMA_RESERVA;   // arquivo de outra versao
   corDeHex(TEMA_ACENTO[i].fill, r, g, b);
@@ -5108,6 +5130,7 @@ static const CorvivaTokens *tokensVivos(void) {
 static int temaFixoAtual(void) {
   int i = valor[AJ_TEMA];
   if (temaEmReserva()) return AJ_TEMA_RESERVA;
+  if (temaCustom()) return -2;
   if (temaDinamico()) return -1;
   return (i < 0 || i >= AJ_N_TEMAS_OPC || !TEMA_ACENTO[i].fam) ? AJ_TEMA_RESERVA : i;
 }
@@ -5201,6 +5224,11 @@ unsigned ajustes_tinta_preenchimento(int escuraLegada, int claraLegada) {
 float ajustes_acento_tinta(float *r, float *g, float *b) {
   int i = temaFixoAtual();
   ajustes_acento(r, g, b);
+  if (i == -2) {
+    float fundo[3] = { customAccent[0]/255.0f, customAccent[1]/255.0f, customAccent[2]/255.0f };
+    unsigned tinta = escolherTintaAcento(fundo, 0);
+    return (tinta == (NV_C_TEXT_PRIMARY >> 8) || tinta == GFX_CINZA_RGB(255)) ? AJ_TINTA_CLARA : AJ_TINTA_ESCURA;
+  }
   if (acentoEntradaPadrao())
     return ajustes_tinta_sobre_acento() == (NV_C_ACCENT_INK >> 8) ? 1.0f : AJ_TINTA_ESCURA;
   // TINTA ESCURA NOS CLAROS (dono, 03/10/2026), no lugar da regra de 21/09 ("se
@@ -5217,6 +5245,7 @@ int ajustes_tinta_foco(void)  { if (ajustes_player_foco) return ajustes_player_f
 int ajustes_tinta_foco2(void) { if (ajustes_player_foco) return ajustes_player_foco == 2 ? 222 : 60; return ajustes_acento_tinta(NULL, NULL, NULL) > 0.5f ? 238 : 60; }
 void ajustes_acento_marca(float *r, float *g, float *b) {
   int i = temaFixoAtual();
+  if (i == -2) { CorvivaTokens t; float c[3]; customAccentRgb(&c[0],&c[1],&c[2]); corviva_tokens(c,&t); if(r)*r=t.marca[0]; if(g)*g=t.marca[1]; if(b)*b=t.marca[2]; return; }
   if (i >= 0) { corDeHex(TEMA_ACENTO[i].marca, r, g, b); return; }
   { const CorvivaTokens *t = tokensVivos();
     if (r) *r = t->marca[0];
@@ -5225,6 +5254,7 @@ void ajustes_acento_marca(float *r, float *g, float *b) {
 }
 void ajustes_acento_hdr(float *r, float *g, float *b) {
   int i = temaFixoAtual();
+  if (i == -2) { CorvivaTokens t; float c[3]; customAccentRgb(&c[0],&c[1],&c[2]); corviva_tokens(c,&t); if(r)*r=t.hdr[0]; if(g)*g=t.hdr[1]; if(b)*b=t.hdr[2]; return; }
   if (i >= 0) { corDeHex(TEMA_ACENTO[i].hdr, r, g, b); return; }
   { const CorvivaTokens *t = tokensVivos();
     if (r) *r = t->hdr[0];
@@ -5233,6 +5263,7 @@ void ajustes_acento_hdr(float *r, float *g, float *b) {
 }
 void ajustes_acento_luz(float *r, float *g, float *b) {
   int i = temaFixoAtual();
+  if (i == -2) { CorvivaTokens t; float c[3]; customAccentRgb(&c[0],&c[1],&c[2]); corviva_tokens(c,&t); if(r)*r=t.luz[0]; if(g)*g=t.luz[1]; if(b)*b=t.luz[2]; return; }
   // Tema dinamico caido na RESERVA (perfil seguro, sem titulo, arte cinza): a
   // luz do fundo fica neutra, a do Branco. O rosa de reserva pinta controles,
   // nao a pagina; so quem ESCOLHEU o Rosa leva a nevoa rosa.
@@ -7133,6 +7164,9 @@ void ajustes_dir(const char *dir) {
       continue;
     }
     if (sscanf(linha, "%63s %d", chave, &v) != 2) continue;
+    if (!strcmp(chave, "corCustomR")) { if (v < 0) v = 0; if (v > 255) v = 255; customAccent[0] = (unsigned char)v; continue; }
+    if (!strcmp(chave, "corCustomG")) { if (v < 0) v = 0; if (v > 255) v = 255; customAccent[1] = (unsigned char)v; continue; }
+    if (!strcmp(chave, "corCustomB")) { if (v < 0) v = 0; if (v > 255) v = 255; customAccent[2] = (unsigned char)v; continue; }
     if (!strcmp(chave, "notaTituloOrdem")) { valor[AJ_NT_ORDEM] = v == 1; continue; }
     // Estilo de pagina de antes de 17/12/2026 (0 Orbita, 1 Abas, 2 Palco,
     // 3 Vitrine): qualquer valor vira Vitrine (Cinema B), o padrao novo; Orbita
@@ -7555,6 +7589,9 @@ static int gravarArquivoVetor(const int *vv) {
   fprintf(f, "performanceAutoVersaoLocal %d\n", performanceAutoVersao);
   if (memoriaEscolhida) fprintf(f, "texturasEscolhaLocal 1\n");
   if (bibliotecaFonteEscolhida) fprintf(f, "bibliotecaFonteEscolhidaLocal 1\n");
+  fprintf(f, "corCustomR %d\n", (int)customAccent[0]);
+  fprintf(f, "corCustomG %d\n", (int)customAccent[1]);
+  fprintf(f, "corCustomB %d\n", (int)customAccent[2]);
   {
     int erro = ferror(f);
     if (fflush(f)) erro = 1;
