@@ -1,0 +1,34 @@
+name: AI Issue Triage
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+  models: read # Δίνει δωρεάν πρόσβαση στα GitHub Models
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Analyze Issue with AI
+        id: ai
+        uses: actions/ai-inference@v1
+        with:
+          model: openai/gpt-4o-mini
+          prompt: |
+            Διάβασε αυτό το issue και γράψε στα ελληνικά μια σύντομη σύνοψη 2 γραμμών και πρότεινε αν είναι bug, feature ή question.
+            Τίτλος: ${{ github.event.issue.title }}
+            Περιγραφή: ${{ github.event.issue.body }}
+
+      - name: Comment on Issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `### 🤖 AI Σύνοψη\n\n${{ steps.ai.outputs.response }}`
+            })
