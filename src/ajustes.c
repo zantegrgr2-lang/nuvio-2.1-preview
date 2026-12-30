@@ -5164,6 +5164,7 @@ void ajustes_texturas_dir(const char *dirArte) {
   if (dirArte && dirArte[0]) snprintf(dirTexturas, sizeof dirTexturas, "%s/texturas", dirArte);
 }
 
+#define AJ_TINTA_CLARA 1.0f
 #define AJ_TINTA_ESCURA (18.0f / 255.0f)   // #121316
 static unsigned escolherTintaAcento(const float fundo[3], int permitirExcecaoPencil) {
   const unsigned escura = NV_C_GLASS_BG >> 8, clara = NV_C_TEXT_PRIMARY >> 8;
@@ -5227,7 +5228,7 @@ float ajustes_acento_tinta(float *r, float *g, float *b) {
   if (i == -2) {
     float fundo[3] = { customAccent[0]/255.0f, customAccent[1]/255.0f, customAccent[2]/255.0f };
     unsigned tinta = escolherTintaAcento(fundo, 0);
-    return (tinta == (NV_C_TEXT_PRIMARY >> 8) || tinta == GFX_CINZA_RGB(255)) ? 1.0f : AJ_TINTA_ESCURA;
+    return (tinta == (NV_C_TEXT_PRIMARY >> 8) || tinta == GFX_CINZA_RGB(255)) ? AJ_TINTA_CLARA : AJ_TINTA_ESCURA;
   }
   if (acentoEntradaPadrao())
     return ajustes_tinta_sobre_acento() == (NV_C_ACCENT_INK >> 8) ? 1.0f : AJ_TINTA_ESCURA;
