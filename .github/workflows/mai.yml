@@ -1,0 +1,133 @@
+diff --git a/src/ajustes.c b/src/ajustes.c
+--- a/src/ajustes.c
++++ b/src/ajustes.c
+@@ -1257,7 +1257,7 @@ static const char *V_COLECAO_EXIBICAO[] = {
+ _Static_assert(sizeof V_COLECAO_EXIBICAO / sizeof *V_COLECAO_EXIBICAO == VT_LAY_N,
+                "collection settings and persisted view IDs must match");
+ // Indice gravado em tamanhoUiLocal; o fator sai de ajustes_tamanho_ui.
+-static const char *V_TAMANHO_UI[] = { "100%", "120%", "130%", "150%", "80%", "85%", "90%", "115%", "Automático" };
++static const char *V_TAMANHO_UI[] = { "100%", "120%", "130%", "150%", "80%", "85%", "90%", "115%", "95%", "Automático" };
+ static const char *V_TAMANHO_AJUSTES[] = { "80%", "90%", "100%" };
+ static const char *V_ESCALA_TEXTO[] = { "85%", "90%", "100%", "110%", "120%", "130%" };   // stored in escalaTextoLocal
+ #define ESCALA_TEXTO_PADRAO 2
+@@ -2118,7 +2118,7 @@ static const Opcao OPTIONS[] = {
+   ESC("Pacote de selos",                 V_SELOS_PACOTE, 4),   // por perfil: selospacote.c
+   ACAO("Adicionar pacote de selos"),
+   ACAO("Remover pacote"),
+-  ESC("Tamanho da interface",            V_TAMANHO_UI, 9),    // local: tamanhoUiLocal
++  ESC("Tamanho da interface",            V_TAMANHO_UI, 10),   // local: tamanhoUiLocal
+   ESC("Fundo",                           V_FUNDO, 3),         // local: fundoLocal
+   ESC("Opacidade do vidro",              V_VIDRO_OPAC, 5),    // local: vidroOpacLocal
+   ESC("Vidro fosco",                     V_VIDRO_FOSCO, 3),   // local: vidroFoscoLocal
+@@ -4592,8 +4592,8 @@ float ajustes_escala_texto(void) {
+   return ESCALA_TEXTO_F[v];
+ }
+ float ajustes_tamanho_ui(void) {
+-  /* 0:100 1:120 2:130 3:150 4:80 5:85 6:90 7:115 8:Auto */
+-  static const float F[] = { 1.0f, 1.2f, 1.3f, 1.5f, 0.8f, 0.85f, 0.9f, 1.15f, 1.0f };
++  /* 0:100 1:120 2:130 3:150 4:80 5:85 6:90 7:115 8:95 9:Auto */
++  static const float F[] = { 1.0f, 1.2f, 1.3f, 1.5f, 0.8f, 0.85f, 0.9f, 1.15f, 0.95f, 1.0f };
+   int v = valor[AJ_TAMANHO_UI];
+   if (v == UI_SIZE_AUTO || v < 0 || v >= (int)(sizeof F / sizeof *F)) return tamanhoUiAutomatico();
+   return F[v];
+diff --git a/src/ajustes_ux_desenho.inc b/src/ajustes_ux_desenho.inc
+--- a/src/ajustes_ux_desenho.inc
++++ b/src/ajustes_ux_desenho.inc
+@@ -697,9 +697,10 @@ static float aj2CorDin(int v, const char *url, float c1[3], float c2[3]) {
+   }
+ }
+ static void aj2Regua(int op, GfxRect ln, float y, float a) {
+-  static const char *const KICK[4][2] = {
++  static const char *const KICK[5][2] = {
+     { "Claros", "Tinta escura" }, { "Profundos", "Tinta branca" },
+-    { "Dinâmicas", "Só nesta TV" }, { "Textura", "Do título" } };
++    { "Dinâmicas", "Só nesta TV" }, { "Textura", "Do título" },
++    { "Personalizada", "Sua cor RGB" } };
+   int sel = valor[op], alvo = uxPendente, f, k, n;
+   // A coluna dos rotulos cresce ate 176 quando a linha deixa (Montserrat:
+   // "ONLY ON THIS TV" pede ~170); as nove bolinhas (9 x 72) cabem do lado.
+@@ -743,6 +744,36 @@ static void aj2Regua(int op, GfxRect ln, float y, float a) {
+         aj2Bolinha(op == AJ_FUNDO_DIN_COR ? FUNDO_DIN_TEMA[v] : v, bx + 28.0f + k * 72.0f, cy, v == alvo, v == sel && v != alvo, op != AJ_FUNDO_DIN_COR, a); continue;
+       }
++      if (v == AJ_TEMA_CUSTOM) {
++        // Personalizada (Custom colors): pill like the dynamic row, palette icon
++        // in the user's own RGB, so it is discoverable in Colors and Glass.
++        // Left/Right or touch selects it; then Up/Down picks R/G/B channel and
++        // Left/Right adjusts that channel (ajustes_ux_interacao.inc).
++        const char *nome = i18n(V_TEMA[v]);
++        TxtLinha t = ajTxtC(TXT_V2_SEG, nome, 9999.0f);
++        float w = 7 + 42 + 10 + t.w + 18, cr, cg, cb;
++        GfxRect p = { px, cy - 28.0f, w, 56 };
++#ifdef NV_TOUCH_UI
++        ajToqueEscolhaAlvo(p, v, AJ_TEMA, AJ_TOPO, AJ_BASE);
++#endif
++        int foc = v == alvo;
++        if (foc) {
++          gfx_cor(p, 0.5f, 1, 1, 1, 0.16f * a);
++          gfx_anel_fora(p, 28.0f / 56.0f, 2.0f, 3.0f, 0.953f, 0.949f, 0.937f, 0.92f * a);
++        } else ajNeutro(p, 28, 0.07f, AJ_CHIP_SOL, a);
++        customAccentRgb(&cr, &cg, &cb);
++        gfx_cor((GfxRect){ px + 7, cy - 21, 42, 42 }, 0.5f, 0.055f, 0.059f, 0.071f, 0.85f * a);
++        if (v == sel && !foc) gfx_icone((GfxRect){ px + 16, cy - 12, 24, 24 }, "aj_check", 1, 1, 1, a);
++        else gfx_icone((GfxRect){ px + 16, cy - 12, 24, 24 }, "aj_palette", cr, cg, cb, a);
++        txt_desenhar_alpha(t, px + 59, cy - t.h * 0.5f, (foc ? 1.0f : 0.78f) * a);
++        px += w + 10.0f;
++        continue;
++      }
+       // Pilula da dinamica: disco com o DESENHO do que ela faz, tingido na cor
+       // que ela tiraria da arte agora, e o nome. Antes eram a mesma miniatura
+       // da arte em todas (nao dizia qual era qual) mais um ponto de cor, e a
+diff --git a/src/ajustes_ux_previa.inc b/src/ajustes_ux_previa.inc
+--- a/src/ajustes_ux_previa.inc
++++ b/src/ajustes_ux_previa.inc
+@@ -718,19 +718,27 @@ static void ajRotuloValor(int op, int v, float x, float y, float s, float a) {
+   txt_desenhar_alpha(l, x + 12 * s, y + 6 * s, a);
+ }
+-// Interface sizes in a 3x3 grid; the selected value keeps the accent ring.
++// Interface sizes in a grid; the selected value keeps the accent ring.
++// 10 options (incl. 95%): layout is rows of up to 5, tiles shrink to fit.
+ static float ajPreviaTamanhoUi(int op, float x, float y, float w) {
+-  float s = w / 640.0f, h = w * 9.0f / 16.0f, tw = 190 * s, th = tw * 9.0f / 16.0f, gx = 10 * s, gy = 8 * s;
+-  float x0 = x + (w - 3 * tw - 2 * gx) * 0.5f, y0 = y + (h - 3 * th - 2 * gy) * 0.5f, ar, ag, ab;
+-  int n = nValores(op), sel = valor[op], k;
++  float s = w / 640.0f, h = w * 9.0f / 16.0f, gx = 10 * s, gy = 8 * s;
++  int n = nValores(op), sel = valor[op], k, cols, rows;
++  float tw, th, x0, y0, ar, ag, ab;
++  if (n > 10) n = 10;
++  cols = n > 5 ? 5 : n;
++  rows = (n + cols - 1) / cols;
++  tw = (w - (cols - 1) * gx) / cols;
++  th = tw * 9.0f / 16.0f;
++  if (rows * th + (rows - 1) * gy > h) { th = (h - (rows - 1) * gy) / rows; tw = th * 16.0f / 9.0f; }
++  x0 = x + (w - cols * tw - (cols - 1) * gx) * 0.5f;
++  y0 = y + (h - rows * th - (rows - 1) * gy) * 0.5f;
+   ajustes_acento(&ar, &ag, &ab);
+-  if (n > 9) n = 9;
+   ajCenaArte(ajArte(AJA_FUNDO, ajCenaArteOp(op)), (GfxRect){ x, y, w, h }, 22, 0.72f);
+   for (k = 0; k < n; k++) {
+-    GfxRect r = { x0 + (k % 3) * (tw + gx), y0 + (k / 3) * (th + gy), tw, th };
++    GfxRect r = { x0 + (k % cols) * (tw + gx), y0 + (k / cols) * (th + gy), tw, th };
+     ajMiniPlayerUi(r, ui_size_choice(k, tamanhoUiAutomatico()), 1);
+     if (k != sel) gfx_cor(r, 12.0f * r.w / 280.0f / r.h, 0.5f); // vidro-ok: dims unselected preview tile
+     ajRotuloValor(op, k, r.x + 10 * s, r.y + 10 * s, s, k == sel ? 1.0f : 0.7f);
+diff --git a/src/uisizing.h b/src/uisizing.h
+--- a/src/uisizing.h
++++ b/src/uisizing.h
+@@ -6,7 +6,7 @@
+ #include <ctype.h>
+ 
+ // Append only: the first four indexes are already saved in ajustes.txt.
+-#define UI_SIZE_AUTO 8
++#define UI_SIZE_95 8
++#define UI_SIZE_AUTO 9
+ static inline float ui_size_inches(float inches) {
+   if (!isfinite(inches) || inches < 20 || inches > 120) return 1.0f;
+   return inches <= 43 ? 1.15f : 1.0f;
+@@ -14,7 +14,7 @@ static inline float ui_size_inches(float inches) {
+ }
+ static inline float ui_size_choice(int choice, float automatic) {
+-  static const float factors[] = {1.0f, 1.2f, 1.3f, 1.5f, .8f, .85f, .9f, 1.15f};
++  static const float factors[] = {1.0f, 1.2f, 1.3f, 1.5f, .8f, .85f, .9f, 1.15f, .95f};
+   if (choice == UI_SIZE_AUTO) return automatic;
+   return choice >= 0 && choice < UI_SIZE_AUTO ? factors[choice] : 1.0f;
+ }
