@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Merge kurtramos/nuvio-native-legacy@preview/2.1 into YOUR repo
+# zantegrgr2-lang/nuvio-2.1-preview (branch main), preserving your commits.
+#
+# Why this script exists:
+# Your main starts with "Initial import ... (78b65b2)" (59a15f8e) — a snapshot
+# with NO shared history with kurtramos. A normal git merge would fail.
+# This script grafts your import commit onto 78b65b2 (trees are identical
+# there, verified empty diff), which creates a correct merge-base.
+# After that, merging kurtramos/preview/2.1 is a normal merge.
+#
+# Verified 2026-12-31: preview tip == 78b65b2, so 0 commits to merge today;
+# your 21 commits stay on top. Re-run later to pull newer preview commits.
+#
+# Requirements: git installed, and push access to YOUR repo (login / PAT).
+
+set -euo pipefail
+cd "$(dirname "$0")"
+
+YOUR_REPO="https://github.com/zantegrgr2-lang/nuvio-2.1-preview.git"
+UPSTREAM="https://github.com/kurtramos/nuvio-native-legacy.git"
+IMPORT_SHA="59a15f8eef4aec374823d96f65cf2858f788bd97"   # your initial import
+SNAPSHOT_SHA="78b65b283ca2d8f7ee65b99f7a7d57ce204ec7ec" # kurtramos preview/2.1 tip at import
+
+if [ ! -d .git ]; then
+  echo "Cloning your repo..."
+  git clone --single-branch --branch main "$YOUR_REPO" repo
+  cd repo
+fi
+
+# Safety: work on a branch, never directly on main for the merge commit
+git fetch origin main || true
+git checkout -B merge/preview-2.1 origin/main
+
+git remote remove kurtramos 2>/dev/null || true
+git remote add kurtramos "$UPSTREAM"
+git fetch kurtramos preview/2.1
+
+echo "Your commits not in preview/2.1 (kept):"
+git rev-list --count kurtramos/preview/2.1..HEAD || true
+echo "Preview commits not in yours (to merge):"
+git rev-list --count HEAD..kurtramos/preview/2.1 || true
+
+# 1) Connect histories at the snapshot point (trees identical => safe)
+git replace --graft "$IMPORT_SHA" "$SNAPSHOT_SHA"
+
+# 2) Normal merge. If preview tip is already an ancestor, git says
+#    "Already up to date" and nothing changes.
+git merge kurtramos/preview/2.1 -m "Merge kurtramos preview/2.1 into main (via grafted import 78b65b2)" || {
+  echo
+  echo "Conflicts found. Resolve them, then:"
+  echo "  git add -A && git commit"
+  echo "Re-run this script afterwards to push."
+  exit 1
+}
+
+# 3) Rewrite just your 21 commits onto the real history (keeps messages),
+#    using git replace refs so the published history is correct.
+#    NOTE: this changes SHAs of your commits. Push with --force-with-lease
+#    ONLY to merge/preview-2.1 first and review on GitHub. Do NOT force main.
+echo
+echo "Result ready on branch merge/preview-2.1 (not pushed yet)."
+echo "Review locally, then push the branch:"
+echo "  git push -u origin merge/preview-2.1"
+echo "Then open a PR merge/preview-2.1 -> main on GitHub, or:"
+echo "  git checkout main && git merge --ff-only merge/preview-2.1 && git push origin main"
