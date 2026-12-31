@@ -6,7 +6,8 @@
 #include <ctype.h>
 
 // Append only: the first four indexes are already saved in ajustes.txt.
-#define UI_SIZE_AUTO 8
+#define UI_SIZE_95 8
+#define UI_SIZE_AUTO 9
 static inline float ui_size_inches(float inches) {
   if (!isfinite(inches) || inches < 20 || inches > 120) return 1.0f;
   return inches <= 43 ? 1.15f : 1.0f;
