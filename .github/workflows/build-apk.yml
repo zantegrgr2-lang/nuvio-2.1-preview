@@ -12,7 +12,8 @@ name: Build APK
 # debug key): install it on a TV that has no other Nuvio APK, or uninstall the
 # old one first. With the four NUVIO_KEYSTORE_* secrets the signed release
 # APK is built too. Without the LOCAL_PROPERTIES secret (the contents of
-# local.properties) the build has no server keys, like the TPK workflow.
+# local.properties) the build falls back to repository Variables
+# (NUVIO_SUPABASE_URL, NUVIO_SUPABASE_ANON_KEY, TV_LOGIN_WEB_BASE_URL).
 # libass is off, as in upstream 2.1 (its hybrid.patch is not in that branch); Run workflow
 # can turn it on. No P2P engine on CI.
 
@@ -131,6 +132,9 @@ jobs:
         env:
           PROPS: ${{ secrets.LOCAL_PROPERTIES || secrets.NUVIO_LOCAL_PROPERTIES }}
           RELEASE_RUN: ${{ github.workflow == 'Release' }}
+          VAR_SUPABASE_URL: ${{ vars.NUVIO_SUPABASE_URL }}
+          VAR_SUPABASE_ANON_KEY: ${{ vars.NUVIO_SUPABASE_ANON_KEY }}
+          VAR_TV_LOGIN_WEB_BASE_URL: ${{ vars.TV_LOGIN_WEB_BASE_URL }}
         run: |
           if [ -n "$PROPS" ]; then
             printf '%s\n' "$PROPS" > local.properties
@@ -141,10 +145,26 @@ jobs:
             done < local.properties
             echo "local.properties from the secret ($(grep -c '=' local.properties) keys)"
             grep -q '^NUVIO_SUPABASE_URL=.' local.properties || echo "::warning::the secret has no NUVIO_SUPABASE_URL: login stays off"
+          elif [ -n "$VAR_SUPABASE_URL" ] || [ -n "$VAR_SUPABASE_ANON_KEY" ] || [ -n "$VAR_TV_LOGIN_WEB_BASE_URL" ]; then
+            : > local.properties
+            [ -n "$VAR_SUPABASE_URL" ] && {
+              echo "NUVIO_SUPABASE_URL=$VAR_SUPABASE_URL" >> local.properties
+              echo "::add-mask::$VAR_SUPABASE_URL"
+            }
+            [ -n "$VAR_SUPABASE_ANON_KEY" ] && {
+              echo "NUVIO_SUPABASE_ANON_KEY=$VAR_SUPABASE_ANON_KEY" >> local.properties
+              echo "::add-mask::$VAR_SUPABASE_ANON_KEY"
+            }
+            [ -n "$VAR_TV_LOGIN_WEB_BASE_URL" ] && {
+              echo "TV_LOGIN_WEB_BASE_URL=$VAR_TV_LOGIN_WEB_BASE_URL" >> local.properties
+              echo "::add-mask::$VAR_TV_LOGIN_WEB_BASE_URL"
+            }
+            echo "local.properties from repository Variables ($(grep -c '=' local.properties) keys)"
+            grep -q '^NUVIO_SUPABASE_URL=.' local.properties || echo "::warning::vars have no NUVIO_SUPABASE_URL: login stays off"
           elif [ "$RELEASE_RUN" = true ]; then
-            echo "::error::no LOCAL_PROPERTIES secret: a release build needs the server keys"; exit 1
+            echo "::error::no LOCAL_PROPERTIES secret and no server-key Variables: a release build needs the server keys"; exit 1
           else
-            echo "::warning::no LOCAL_PROPERTIES secret: the APK has no server keys (test build only)"
+            echo "::warning::no LOCAL_PROPERTIES secret and no server-key Variables: the APK has no server keys (test build only)"
           fi
 
       - name: Release signing key (optional)
