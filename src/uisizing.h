@@ -13,7 +13,7 @@ static inline float ui_size_inches(float inches) {
   return inches <= 43 ? 1.15f : 1.0f;
 }
 static inline float ui_size_choice(int choice, float automatic) {
-  static const float factors[] = {1.0f, 1.2f, 1.3f, 1.5f, .8f, .85f, .9f, 1.15f};
+  static const float factors[] = {1.0f, 1.2f, 1.3f, 1.5f, .8f, .85f, .9f, 1.15f, .95f};
   if (choice == UI_SIZE_AUTO) return automatic;
   return choice >= 0 && choice < UI_SIZE_AUTO ? factors[choice] : 1.0f;
 }
