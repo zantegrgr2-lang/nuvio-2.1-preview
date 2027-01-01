@@ -43,6 +43,12 @@ on:
       libass:
         type: string
         default: "0"
+      package_suffix:
+        type: string
+        default: ""
+      apk_filename:
+        type: string
+        default: ""
 
 concurrency:
   group: build-apk-${{ github.workflow }}-${{ github.ref }}
@@ -59,6 +65,8 @@ jobs:
       # P2P engine: NuvioTV's ready-made libnuvio_engine.so (fetch step below).
       NUVIO_P2P_MOTOR: /home/runner/p2p-motor
       NUVIO_LIBASS: ${{ inputs.libass || '0' }}
+      NUVIO_APK_SUFFIX: ${{ inputs.package_suffix || '' }}
+      NUVIO_APK_FILENAME: ${{ inputs.apk_filename || '' }}
       NUVIO_ANDROID_CACHE: ${{ github.workspace }}/.cache/nuvio-android
       NDK_VERSION: 27.2.12479018
       RUSTUP_HOME: /home/runner/.rustup
@@ -66,6 +74,21 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Validate custom APK options
+        run: |
+          set -euo pipefail
+          if [ -n "$NUVIO_APK_SUFFIX" ]; then
+            [[ "$NUVIO_APK_SUFFIX" =~ ^[a-z][a-z0-9_]{0,31}$ ]] || {
+              echo "::error::Package suffix must start with a lowercase letter and contain at most 32 lowercase letters, digits or underscores"; exit 1;
+            }
+          fi
+          if [ -n "$NUVIO_APK_FILENAME" ]; then
+            [[ "$NUVIO_APK_FILENAME" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,79}\.apk$ ]] || {
+              echo "::error::APK filename must end in .apk and use only letters, digits, hyphens and underscores"; exit 1;
+            }
+            [ -n "$NUVIO_APK_SUFFIX" ] || { echo "::error::A custom filename requires a package suffix"; exit 1; }
+          fi
 
       # Same key as our betas, so each preview installs over the previous one.
       - name: Fixed debug signing key (optional)
@@ -192,7 +215,11 @@ jobs:
           NUVIO_P2P_MOTOR: none
         run: |
           set -o pipefail
-          bash tools/android.sh 2>&1 | tee build.log
+          if [ -n "$NUVIO_APK_SUFFIX" ]; then
+            bash tools/android.sh --debug-only 2>&1 | tee build.log
+          else
+            bash tools/android.sh 2>&1 | tee build.log
+          fi
 
       # After the build: tools/android.sh also fills the cache (SDL sources, Media3 FFmpeg AAR).
       - name: Save native dependencies cache
@@ -202,18 +229,19 @@ jobs:
           path: ${{ env.NUVIO_ANDROID_CACHE }}
           key: apk-deps-${{ env.NDK_VERSION }}-${{ hashFiles('tools/android/deps.sh', 'tools/android/ffmpeg-android.sh', 'tools/android/ffmpeg-miniaturas.sh', 'tools/android/libass.sh', 'tools/tpk/libass-hybrid/hybrid.patch', 'tools/tpk/libass-hybrid/cflags') }}
 
-      - name: Verify beta APK identity
+      - name: Verify debug APK identity
         run: |
           set -euo pipefail
           mapfile -t apks < <(find build/android -maxdepth 1 -name 'Nuvio-*-android-debug.apk')
           [ "${#apks[@]}" -eq 1 ] || { echo "::error::Expected one debug APK, found ${#apks[@]}"; exit 1; }
           aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
           app_id=$("$aapt" dump badging "${apks[0]}" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-          [ "$app_id" = "space.nuvio.nativelegacy.beta" ] || {
+          expected="space.nuvio.nativelegacy.${NUVIO_APK_SUFFIX:-beta}"
+          [ "$app_id" = "$expected" ] || {
             echo "::error::Unexpected debug APK package: $app_id"; exit 1;
           }
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "${apks[0]}"
-          echo "Verified beta package and APK signature"
+          echo "Verified package $app_id and APK signature"
 
       # Proof the subtitle engine is inside both libmain.so of every APK.
       - name: Check libass in libmain.so
@@ -265,11 +293,19 @@ jobs:
           path: android/app/build/reports/tests/
           if-no-files-found: ignore
 
+      - name: Rename custom APK
+        if: env.NUVIO_APK_FILENAME != ''
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find build/android -maxdepth 1 -name 'Nuvio-*-android-debug.apk')
+          [ "${#apks[@]}" -eq 1 ] || { echo "::error::Expected one debug APK"; exit 1; }
+          mv -- "${apks[0]}" "build/android/$NUVIO_APK_FILENAME"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: NuvioApk
-          path: build/android/Nuvio-*.apk
+          path: build/android/*.apk
           if-no-files-found: error
 
       # After the upload: a failing upstream test is reported but does not hold back the APK.

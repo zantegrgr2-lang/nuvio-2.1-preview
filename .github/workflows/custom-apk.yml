@@ -1,0 +1,26 @@
+name: Build custom APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_suffix:
+        description: "Package suffix (e.g. beta becomes space.nuvio.nativelegacy.beta)"
+        required: true
+        default: beta
+        type: string
+      apk_filename:
+        description: "APK filename ending in .apk (letters, digits, hyphens, underscores)"
+        required: true
+        default: Nuvio-beta.apk
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-apk.yml
+    with:
+      package_suffix: ${{ inputs.package_suffix }}
+      apk_filename: ${{ inputs.apk_filename }}
+    secrets: inherit

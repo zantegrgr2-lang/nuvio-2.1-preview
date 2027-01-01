@@ -3,6 +3,7 @@
 #
 #   NUVIO_APK_LITE=1 tools/android.sh --release-only -> signed APK without the P2P motor
 #   tools/android.sh --debug-only -> debug only, never read release signing keys
+#   NUVIO_APK_SUFFIX=beta tools/android.sh --debug-only -> custom debug application ID suffix
 #   tools/android.sh            -> APK debug em build/android/Nuvio-<v>-android-debug.apk
 #   NUVIO_RUST_MKVCORE=0 tools/android.sh -> nucleo mkv em C (padrao: Rust, ligado em 14/10/2026)
 #   NUVIO_LIBASS=1 tools/android.sh -> libass hybrid, o motor ASS do .tpk (padrao: desligado;
@@ -31,6 +32,13 @@ fi
 RELEASE_ONLY=0
 DEBUG_ONLY=0
 case "${1:-}" in "") ;; --release-only) RELEASE_ONLY=1;; --debug-only) DEBUG_ONLY=1;; *) echo "opcao desconhecida: $1" >&2; exit 2;; esac
+APK_SUFFIX="${NUVIO_APK_SUFFIX:-}"
+if [ -n "$APK_SUFFIX" ]; then
+  [[ "$APK_SUFFIX" =~ ^[a-z][a-z0-9_]{0,31}$ ]] || {
+    echo "android.sh: invalid NUVIO_APK_SUFFIX (use a lowercase letter followed by up to 31 lowercase letters, digits or underscores)" >&2; exit 2;
+  }
+  [ "$DEBUG_ONLY" = 1 ] || { echo "android.sh: NUVIO_APK_SUFFIX requires --debug-only" >&2; exit 2; }
+fi
 CACHE="${NUVIO_ANDROID_CACHE:-$HOME/.cache/nuvio-android}"
 EST="$RAIZ/build/android"
 
@@ -102,6 +110,7 @@ FFMPEG_AAR="$EST/media3-ffmpeg-16kb.aar"
 bash tools/android/ffmpeg-android.sh "$FFMPEG_AAR" arm64-v8a armeabi-v7a
 GR=(android/gradlew -p android --console=plain -Pnuvio.sdlSrc="$CACHE/src" -Pnuvio.estagio="$EST" -Pnuvio.ffmpegAar="$FFMPEG_AAR")
 [ "${NUVIO_ANDROID_OFFLINE:-0}" != 1 ] || GR+=(--offline)
+[ -z "$APK_SUFFIX" ] || GR+=("-Pnuvio.sufixo=$APK_SUFFIX")
 # Motor P2P embutido: pasta achada por tools/p2p-motor/pasta.sh (NUVIO_P2P_MOTOR,
 # ou a pasta padrao); configurada e incompleta = erro, nunca pacote sem motor calado.
 . tools/p2p-motor/pasta.sh
