@@ -109,7 +109,7 @@ android {
         debug {
             // Nunca substituir a instalacao de producao durante diagnosticos.
             // -Pnuvio.sufixo=nome (ou -Pnuvio.playerTeste=1) instala ao lado das outras copias de teste.
-            val sufixo = (findProperty("nuvio.sufixo") as String?) ?: if (playerTeste) "playerteste" else "strictdebug"
+            val sufixo = (findProperty("nuvio.sufixo") as String?) ?: if (playerTeste) "playerteste" else "beta"
             applicationIdSuffix = ".$sufixo"
             versionNameSuffix = "-$sufixo"
             if (sufixo != "strictdebug") manifestPlaceholders["rotulo"] = if (playerTeste) "Nuvio Player teste" else "Nuvio $sufixo"
