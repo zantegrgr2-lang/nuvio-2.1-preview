@@ -698,11 +698,18 @@ static void ajRotuloValor(int op, int v, float x, float y, float s, float a) {
 static float ajPreviaTamanhoUi(int op, float x, float y, float w) {
   float s = w / 640.0f, h = w * 9.0f / 16.0f, tw = 132 * s, th = 198 * s, g = 20 * s;
   int k, n = nOpcoesLista(op);
+  int inicio = 0;
+  if (n > 4) {
+    inicio = ajOpcoesListaIdx(op, tamanhoUiModo()) - 1;
+    if (inicio < 0) inicio = 0;
+    if (inicio > n - 4) inicio = n - 4;
+    n = 4;
+  }
   float x0 = x + (w - n * tw - (n - 1) * g) * 0.5f, y0 = y + 26 * s, ar, ag, ab;
   ajustes_acento(&ar, &ag, &ab);
   ajCenaArte(ajArte(AJA_FUNDO, ajCenaArteOp(op)), (GfxRect){ x, y, w, h }, 22, 0.72f);
   for (k = 0; k < n; k++) {
-    int v = ajOpcoesListaVal(op, k), sel = v == tamanhoUiModo();
+    int v = ajOpcoesListaVal(op, inicio + k), sel = v == tamanhoUiModo();
     float F = ui_size_choice(v, tamanhoUiAutomatico()) / ajustes_degrau_texto();   // a letra daqui ja segue o ajuste
     float a = sel ? 1.0f : 0.6f;
     float m = v == TAMANHO_UI_90 ? 0.9f : 1.0f;

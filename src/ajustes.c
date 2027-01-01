@@ -1275,7 +1275,7 @@ static const char *V_COLECAO_EXIBICAO[] = {
 _Static_assert(sizeof V_COLECAO_EXIBICAO / sizeof *V_COLECAO_EXIBICAO == VT_LAY_N,
                "collection settings and persisted view IDs must match");
 // Indice gravado em tamanhoUiLocal; o fator sai de ajustes_tamanho_ui.
-static const char *V_TAMANHO_UI[] = { "100%", "120%", "130%", "150%", "80%", "85%", "90%", "115%", "Automático" };
+static const char *V_TAMANHO_UI[] = { "100%", "120%", "130%", "150%", "80%", "85%", "90%", "115%", "95%", "Automático" };
 static const char *V_TAMANHO_AJUSTES[] = { "80%", "90%", "100%" };
 static const char *V_ESCALA_TEXTO[] = { "85%", "90%", "100%", "110%", "120%", "130%" };   // stored in escalaTextoLocal
 #define ESCALA_TEXTO_PADRAO 2
@@ -2139,7 +2139,7 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Pacote de selos",                 V_SELOS_PACOTE, 4),   // por perfil: selospacote.c
   ACAO("Adicionar pacote de selos"),
   ACAO("Remover pacote"),
-  ESC("Tamanho da interface",            V_TAMANHO_UI, 9),    // local: tamanhoUiLocal
+  ESC("Tamanho da interface",            V_TAMANHO_UI, 10),    // local: tamanhoUiLocal
   ESC("Fundo",                           V_FUNDO, 3),         // local: fundoLocal
   ESC("Opacidade do vidro",              V_VIDRO_OPAC, 5),    // local: vidroOpacLocal
   ESC("Vidro fosco",                     V_VIDRO_FOSCO, 3),   // local: vidroFoscoLocal
@@ -4647,23 +4647,34 @@ int ajustes_nota_fonte(int pos) {
   return notaFontes[0] < 0 ? nf_na_posicao_ord(pos, valor[AJ_NT_ORDEM] == 1) : notaFontes[pos];
 }
 int ajustes_det_espaco(void) { int v = valor[AJ_DET_ESPACO]; return v >= 0 && v <= 2 ? v : 1; }
-// SEM ESCALA (dono, 14/12/2026): "temos que tirar a escala de todo app". A
-// interface e o texto sao desenhados sempre a 100%; o Tamanho da interface
-// (inclusive o Automatico pelo tamanho do painel) e a Escala do texto saem
-// dos Ajustes. Fatores fracionarios redimensionavam a tela inteira e deixavam
-// bordas e imagens serrilhadas. Os valores gravados ficam, sem efeito.
+// Os indices locais de tamanho da interface sao preservados entre versoes.
 static const float ESCALA_TEXTO_F[] = { 0.85f, 0.90f, 1.0f, 1.10f, 1.20f, 1.30f };
+#define TAMANHO_UI_VERSAO 3
+#define TAMANHO_UI_90 6
+static int tamanhoUiModoDe(int versao, int v) {
+  if (versao < TAMANHO_UI_VERSAO && v == UI_SIZE_95) return UI_SIZE_AUTO;
+  return v >= 0 && v <= UI_SIZE_AUTO ? v : UI_SIZE_AUTO;
+}
+static int tamanhoUiModo(void) {
+  return tamanhoUiModoDe(tamanhoUiVersao, valor[AJ_TAMANHO_UI]);
+}
 float ajustes_escala_texto(void) {
   int v = valor[AJ_ESCALA_TEXTO];
   if (v < 0 || v >= (int)(sizeof ESCALA_TEXTO_F / sizeof *ESCALA_TEXTO_F)) v = ESCALA_TEXTO_PADRAO;
   return ESCALA_TEXTO_F[v];
 }
 float ajustes_tamanho_ui(void) {
-  /* 0:100 1:120 2:130 3:150 4:80 5:85 6:90 7:115 8:Auto */
-  static const float F[] = { 1.0f, 1.2f, 1.3f, 1.5f, 0.8f, 0.85f, 0.9f, 1.15f, 1.0f };
-  int v = valor[AJ_TAMANHO_UI];
-  if (v == UI_SIZE_AUTO || v < 0 || v >= (int)(sizeof F / sizeof *F)) return tamanhoUiAutomatico();
-  return F[v];
+  return ui_size_choice(tamanhoUiModo(), tamanhoUiAutomatico());
+}
+float ajustes_degrau_texto(void) { return 1.0f; }
+static void tamanhoUiAplicar(void) {
+  gfx_escala_ui_definir(ajustes_tamanho_ui());
+  gfx_escala_txt_definir(ajustes_escala_texto());
+  txt_degrau_definir(ajustes_degrau_texto());
+}
+static void tamanhoUiMigrar(void) {
+  valor[AJ_TAMANHO_UI] = tamanhoUiModo();
+  tamanhoUiVersao = TAMANHO_UI_VERSAO;
 }
 #ifdef AJUSTES_TESTE
 static int ajEscalaTestePct;
@@ -4700,15 +4711,12 @@ static int ajLayoutSelecionavel(void) { return !telefoneui_ativo(); }
 static int ajVidroTvModo(void) { return layout_tv_ativo(); }
 static int nValores(int op);
 static int nOpcoesLista(int op) {
-  if (op == AJ_TAMANHO_UI) return 4;   // Automatico, 90%, 100%, 115%
   return (op == AJ_VIDRO && ajVidroTvModo()) ? 2 : nValores(op);
 }
 static int ajOpcoesListaVal(int op, int idx) {
-  if (op == AJ_TAMANHO_UI) return idx == 1 ? TAMANHO_UI_90 : idx == 2 ? 0 : idx == 3 ? 7 : UI_SIZE_AUTO;
   return (op == AJ_VIDRO && ajVidroTvModo()) ? (idx == 1 ? 1 : 2) : idx;
 }
 static int ajOpcoesListaIdx(int op, int v) {
-  if (op == AJ_TAMANHO_UI) return v == TAMANHO_UI_90 ? 1 : v == 0 ? 2 : v == 7 ? 3 : 0;
   return (op == AJ_VIDRO && ajVidroTvModo()) ? (v == 1 ? 1 : 0) : v;
 }
 static int ajOpcaoDisponivel(int op) {
@@ -11457,7 +11465,7 @@ static const char *ajudaOpcaoTv(int op) {
     case AJ_FONTE_UI: return "Altera a tipografia dos menus. A fonte das legendas é escolhida separadamente no player.";
     case AJ_HERO_TAMANHO: return "Aumenta a logo e as informações do destaque da Home: tipo, gênero, ano, duração, nota do IMDb e sinopse. Vale só nesta TV.";
     case AJ_HERO_SINOPSE_TAM: return "Aumenta apenas as sinopses. Na página do título, abra Mais opções › Ler sinopse para ler o texto completo.";
-    case AJ_TAMANHO_UI: return "90% deixa tudo menor e mostra mais na tela. 115% aumenta os textos pequenos. Automático usa 115% em TVs de até 43 polegadas. Vale só nesta TV.";
+    case AJ_TAMANHO_UI: return "Aumenta os controles do player, os painéis e os avisos. Os Ajustes têm um tamanho próprio.";
     case AJ_INTERFACE_MODO: return "Automático usa TV em aparelhos Android TV e Mobile nos demais aparelhos. TV mantém a interface do controle remoto; Mobile usa toque em retrato ou paisagem. A escolha fica salva só neste aparelho.";
     case AJ_TAMANHO_AJUSTES: return i18n("Muda só o tamanho dos Ajustes nesta TV. O padrão é 100%.");
     case AJ_NT_ORDEM: return "Esquerda e direita escolhem subir ou descer; OK move.";
@@ -12710,7 +12718,7 @@ static void mudarValor(int op, int dir);
 static int passoAdiante(int op, int dir) {
   const Opcao *o = &OPCOES[op];
   if (op == AJ_VIDRO && ajVidroTvModo()) return valor[op] == 1 ? 2 : 1;
-  if (op == AJ_TAMANHO_UI) return ajOpcoesListaVal(op, (ajOpcoesListaIdx(op, tamanhoUiModo()) + (dir > 0 ? 1 : 3)) % 4);
+  if (op == AJ_TAMANHO_UI) return ajOpcoesListaVal(op, (ajOpcoesListaIdx(op, tamanhoUiModo()) + (dir > 0 ? 1 : 9)) % 10);
   if (op == AJ_XTREAM_CONEXOES) return (xtream_conexoes_modo() + (dir > 0 ? 1 : 2)) % 3;
   if (op == AJ_FIL_LIMITE) return fil_limite_passo(valor[op], dir);   // Android: 40 -> Ilimitado
   // Valores antigos (passos de 10) ficam intactos ate a primeira seta.

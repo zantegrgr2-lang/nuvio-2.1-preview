@@ -51,6 +51,16 @@ static void mudarDinamico(unsigned fundo) {
 }
 
 int main(void) {
+  assert(tamanhoUiModoDe(0, UI_SIZE_95) == UI_SIZE_AUTO);
+  assert(tamanhoUiModoDe(2, UI_SIZE_95) == UI_SIZE_AUTO);
+  assert(tamanhoUiModoDe(3, UI_SIZE_95) == UI_SIZE_95);
+  assert(tamanhoUiModoDe(0, UI_SIZE_AUTO) == UI_SIZE_AUTO);
+  assert(tamanhoUiModoDe(0, -1) == UI_SIZE_AUTO);
+  assert(OPCOES[AJ_TAMANHO_UI].n == 10);
+  assert(!strcmp(V_TAMANHO_UI[UI_SIZE_95], "95%"));
+  assert(!strcmp(V_TAMANHO_UI[UI_SIZE_AUTO], "Automático"));
+  assert(fabsf(ui_size_choice(UI_SIZE_95, 1.15f) - .95f) < .001f);
+  assert(fabsf(ui_size_choice(UI_SIZE_AUTO, 1.15f) - 1.15f) < .001f);
   const unsigned escura = NV_C_GLASS_BG >> 8, clara = GFX_CINZA_RGB(255);
   const unsigned claro = TEMA_ACENTO[0].fill, rosa = NV_C_ACCENT >> 8;
   float fundo[3], tintaEscura[3], tintaClara[3], neutra[3] = { 0, 0, 0 };
