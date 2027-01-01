@@ -7,6 +7,11 @@
 #include "../src/legendasui.c"
 #include "linguas.h"
 #include "../src/legauto.c"
+
+// Sem servico de traducao nesta bancada: as linhas de base nunca aparecem.
+int ialegtrad_disponibilidade(void) { return IALEGTRAD_INDISPONIVEL; }
+int ialegtrad_base_listar(const LegUiCand *f, int n, int *sai, int max) { (void)f; (void)n; (void)sai; (void)max; return 0; }
+
 #include <assert.h>
 static int tv;
 int player_osd_novo(void) { return tv; }
@@ -84,6 +89,7 @@ unsigned legenda2_escolher(const char *id, const char *url, const char *i, const
 }
 void legenda2_desligar(void) { secDesligar++; sec[0] = 0; }
 Leg2Estado legenda2_estado(void) { return sec[0] ? LEG2_ATIVA : LEG2_NENHUMA; }
+int legenda2_traduzida(void) { return 0; }
 const char *legenda2_identidade(void) { return sec; }
 int legenda2_offset_manual(void) { return secOffset; }
 void legenda2_definir_offset_manual(int ms) { secOffset = ms; }

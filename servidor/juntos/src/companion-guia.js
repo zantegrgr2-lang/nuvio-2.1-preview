@@ -29,7 +29,7 @@ const G = {
   permitir: nLocal("Permitir", "Allow", "Permitir"),
   prazo: nLocal("Tempo para responder na TV", "Time to respond on TV", "Tiempo para responder en la TV"),
   nova: nLocal("Conectar à nova TV", "Connect to the new TV", "Conectar a la nueva TV"),
-  novaSub: nLocal("A TV atual continua conectada até você confirmar na nova.", "Your current TV stays paired until you confirm on the new one.", "Tu TV actual seguirá vinculada hasta que confirmes en la nueva."),
+  novaSub: nLocal("A TV atual continua salva depois de adicionar a nova.", "Your current TV stays saved after you add the new one.", "Tu TV actual seguirá guardada después de añadir la nueva."),
   atual: nLocal("Conectada agora", "Connected now", "Conectada ahora"),
   lido: nLocal("Código da nova TV", "New TV code", "Código de la nueva TV"),
   ajuda: nLocal("Como usar", "How to use", "Cómo se usa"),
@@ -53,12 +53,14 @@ const G = {
 function nVoltaTopo(at, rot = N.voltar) {
   return '<div class="voltaTopo">' + nTecla("caret-left", rot, at, "pq") + '</div>';
 }
-function nCena() {
+function nCena(rotulo = T.tvPadrao) {
   return '<div class="apresenta" aria-hidden="true"><div class="paisagem"><b>Nuvio</b></div>' +
-    '<div class="miniFone"><div><i></i>' + esc(T.tvPadrao) + '</div><span></span><em></em><strong>' +
+    '<div class="miniFone"><div><i></i>' + esc(rotulo) + '</div><span></span><em></em><strong>' +
     ph("arrow-counter-clockwise") + '<b>' + ph("pause", 1) + '</b>' + ph("arrow-clockwise") + '</strong></div></div>';
 }
 function nPrimeira() {
+  if (nConta && !st.pareando && !st.codigoForm && !st.erroParear && !["onde", "codigo"].includes(nGuia.entrada))
+    return nInicioConta();
   if (st.pareando || st.erroParear || st.codigoForm || nGuia.entrada === "codigo" ||
     (!nGuia.entrada && nGuia.visto.abriu)) return nVerParear();
   if (nGuia.entrada === "onde") {
@@ -72,7 +74,8 @@ function nPrimeira() {
       nFim(nBot(N.lerQr, nFaz("qr"), "pri", "qr-code"), nBot(G.digitar, nFaz("guia", "codigo"), "", "keyboard")) };
   }
   return { k: "boas-vindas", esq: nCena() + nCh(G.oi, G.oiSub), html:
-    nFim(nBot(G.conectar, nFaz("guia", "onde"), "pri", "television-simple"), nBot(G.grupo, nAct("tab-grupo"))) };
+    nFim(nBotaoEntrar(true), nBot(G.conectar, nFaz("guia", "onde"), NUVIO_PUBLICA ? "" : "pri", "television-simple"),
+      nBot(G.grupo, nAct("tab-grupo"))) };
 }
 function nTrocar() {
   const nome = st.cred.nomeTv || T.tvPadrao;
@@ -82,7 +85,7 @@ function nTrocar() {
     nFim(st.erroParear ? nBot(G.digitar, nFaz("qrManual"), "pri", "keyboard") :
       nBot(st.pareando ? T.confirmandoTitulo : G.nova, nAct("usar-novo-codigo") + (st.pareando ? " disabled" : ""), "pri"),
       st.erroParear ? nBot(N.lerQr, nFaz("qr"), "", "qr-code") : "",
-      nBot(T.voltarTvAtual, nAct("manter-tv")), st.erroParear ? "" : nBot(T.desconectarTv, nFaz("folha", "sair"), "per", "sign-out")) };
+      nBot(T.voltarTvAtual, nAct("manter-tv")), st.erroParear ? "" : nBot(T.desconectarTv, nFaz("removerTv", st.cred.tvId), "per", "sign-out")) };
 }
 function nPendente(s) {
   const tela = nTvLisa("pendente", '<div class="painel"><b>' + esc(N.perg) + '</b><small>' +

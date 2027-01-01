@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 static AbreCine cine = { .viva = 1, .veu = 1, .foco = 1, .desde = 1000 };
+static int esperaInternet;
 static int esperandoFonte, tentativaN, tentativaM, reduz, addonLigado;
 static int fundoOp = 2;   // #508: 0 off, 1 sharp + veil (the default, A3), 2 blurred
 static char linhaEp[192] = "S01E03 · The Head";
@@ -23,6 +24,8 @@ static int n, blur, logo, fills, arte, logoFills, veus, aneis, brancos;
 static float fill, arcoInicio;
 static int dolby, linhasDv, marcasDv;
 static float marcaY, linhaY;
+float plrui_apoio(float al) { return al; }
+void plrui_sombra_texto(float x, float y, float w, float h, float a) { (void)x; (void)y; (void)w; (void)h; (void)a; }
 int dvtela_visivel(void) { return dolby; }
 int dvtela_variante(void) { return DVT_VAR_CINEMA; }
 void dvtela_abertura_marca(int canto, float x, float topo, float a) {
@@ -74,6 +77,9 @@ void gfx_rect(GfxRect r, GLuint t, GfxModo m, float f, float px, float py, float
   if (t == 1 && r.w > 1900.0f) { arte++; arteModo = m; }
   if (!t && m == GFX_VEU_BAIXO) { veus++; rVeu = r; }
 }
+float gfx_escala_txt(void) { return 1.0f; }
+float gfx_escala_txt_entrar(void) { return 1.0f; }
+void gfx_escala_sair(float a) { (void)a; }
 void gfx_cor(GfxRect r, float rad, float cr, float cg, float cb, float ca) {
   if (rad == .5f && cr == 1 && cg == 1 && cb == 1 && ca > 0) { brancos++; rBranco = r; }
 }
@@ -163,6 +169,11 @@ int main(void) {
     snprintf(fonte.provedor, sizeof fonte.provedor, "AIOStreams");
     snprintf(c.logo, sizeof c.logo, "local-logo");
   }
+  // Demorou: a frase calma; com a internet fora, a causa.
+  n = 0; desenharCinema(20000, &c, 0);
+  assert(tem("Só mais um instante") && !tem("Conexão caiu"));
+  esperaInternet = 1; n = 0; desenharCinema(20100, &c, 0); esperaInternet = 0;
+  assert(tem("Conexão caiu, reconectando") && !tem("Só mais um instante"));
   // Original loading bar: The bar takes the logo colour (as the Immersive style), not the focus accent.
   // The Fluxo 11 ring instead uses the same ink with or without a logo palette.
   logoPronto = 1; esperandoFonte = 0; stats.bufferPct = 50; fills = logoFills = 0;

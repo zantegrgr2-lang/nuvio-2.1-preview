@@ -315,7 +315,7 @@ static float desenharEstadoDireita(const AoVivoOsd *o, float xDir, float y, floa
         float sx = xDir - w;
         if (o->tsUsbEstado >= 3)
           gfx_icone((GfxRect){ sx, yc - 11.0f, 22.0f, 22.0f }, "aj_usb",
-                    GFX_TOK_RGB(NV_C_AMBER), a);
+                    GFX_TOK_RGB(NV_C_PRESSURE_WARN), a);
         else
           gfx_icone((GfxRect){ sx, yc - 11.0f, 22.0f, 22.0f }, "aj_usb",
                     GFX_TOK_RGB(NV_C_GLASS_FG), GFX_TOK_A(NV_C_GLASS_FG_88) * a);
@@ -363,7 +363,7 @@ static float desenharEstadoDireita(const AoVivoOsd *o, float xDir, float y, floa
   }
   if (o->bufferando) {
     TxtLinha lb = txt_linha(TXT_ILHA_SUB, "Carregando o fluxo…",
-                            GFX_TOK_BYTES(NV_C_AMBER), 255);
+                            GFX_TOK_BYTES(NV_C_PRESSURE_WARN), 255);
     if (!medir) txt_desenhar_alpha(lb, xDir - (float)lb.w, yc - (float)lb.h * 0.5f, a);
     return (float)lb.w;
   }
@@ -445,7 +445,7 @@ static void fileiraBotoes(const AoVivoOsd *o, float y, float maxX, float aFila) 
     if (f > 0.005f || nome > 0.5f) {
       TxtLinha l = txt_linha(f > 0.5f ? txt_papel_vod(21, 700) : txt_papel_vod(20, 500), rot, 255, 255, 255, 255);
       txt_desenhar_tom(l, tx, y + (AV_BTN_D - (float)l.h) * 0.5f, cor[0], cor[1], cor[2],
-                       a * al * anim_mistura(GFX_TOK_A(NV_C_GLASS_FG_88), 1.0f, v));
+                       a * al * anim_mistura(plrui_apoio(GFX_TOK_A(NV_C_GLASS_FG_88)), 1.0f, v));
     }
 #ifdef NV_TOUCH_UI
     if (pont) {
@@ -486,7 +486,7 @@ static void desenharReguaAoVivo(const AoVivoOsd *o, float a) {
             GFX_TOK_RGB(NV_C_FLOW00_PROGRESS_TRACK),
             GFX_TOK_A(NV_C_FLOW00_PROGRESS_TRACK) * a);
     txt_desenhar_alpha(sg, rx + rw - (float)sg.w, labelY,
-                       GFX_TOK_A(NV_C_GLASS_FG_66) * a);
+                       plrui_apoio(GFX_TOK_A(NV_C_GLASS_FG_66)) * a);
     return;
   }
 
@@ -499,7 +499,7 @@ static void desenharReguaAoVivo(const AoVivoOsd *o, float a) {
     tr = txt_linha_bruta(txt_papel_vod(17, 500), rng, GFX_TOK_BYTES(NV_C_GLASS_FG), 255);
     rightLimitX = rx + rw - (float)tr.w;
     txt_desenhar_alpha(tr, rightLimitX, labelY + 2.0f,
-                       GFX_TOK_A(NV_C_GLASS_FG_88) * a); }
+                       plrui_apoio(GFX_TOK_A(NV_C_GLASS_FG_88)) * a); }
 
   // 2) Trilho unico: fundo, trecho atrasado (cur..vivo) em $glass-fg-45 e assistido em $glass-fg
   gfx_cor((GfxRect){ rx, barY, rw, barH }, 0.5f,
@@ -551,9 +551,9 @@ static void desenharReguaAoVivo(const AoVivoOsd *o, float a) {
 
     // Ponto $status-red (14 x 14 em y = 895, centro na regua) e rotulo "• AO VIVO"
     gfx_cor((GfxRect){ lx - 7.0f, ry + 5.0f, 14.0f, 14.0f }, 0.5f,
-            GFX_TOK_RGB(NV_C_STATUS_RED), a);
+            GFX_TOK_RGB(NV_C_PRESSURE_CRIT), a);
     gfx_cor((GfxRect){ avX, labelY + ((float)lav.h - 9.0f) * 0.5f, 9.0f, 9.0f }, 0.5f,
-            GFX_TOK_RGB(NV_C_STATUS_RED), a);
+            GFX_TOK_RGB(NV_C_PRESSURE_CRIT), a);
     txt_desenhar_alpha(lav, avX + 16.0f, labelY, a); }
 }
 
@@ -577,7 +577,7 @@ static void jogoPlacar(const AoVivoJogo *j, float a) {
   jogoTx(txt_papel_vod(40, 700), j->fora, NV_C_TEXT_PRIMARY, &x, yc, a); x += 20.0f;
   jogoEscudo(j->escudoFora, j->siglaFora, x, yc, 64.0f, a);
   x = AV_OSD_X; yc = AV_OSD_Y + 10.0f;
-  gfx_cor((GfxRect){ x, yc - 6.0f, 12.0f, 12.0f }, 0.5f, GFX_TOK_RGB(j->revendo ? NV_C_BLUE : NV_C_STATUS_RED), a); x += 26.0f;
+  gfx_cor((GfxRect){ x, yc - 6.0f, 12.0f, 12.0f }, 0.5f, GFX_TOK_RGB(j->revendo ? NV_C_BLUE : NV_C_PRESSURE_CRIT), a); x += 26.0f;
   jogoTx(txt_papel_vod(24, 700), j->momento, NV_C_TEXT_PRIMARY, &x, yc, a); x += 14.0f;
   { TxtLinha l = txt_linha_corta_bruta(txt_papel_vod(24, 500), j->onde, GFX_TOK_BYTES(NV_C_GLASS_FG), 255, 900.0f);
     txt_desenhar_alpha(l, x, yc - (float)l.h * 0.5f, a * 0.88f); }
@@ -609,7 +609,7 @@ static void desenharReguaJogo(const AoVivoOsd *o, float a) {
         else if (j->l[i].cartao) gfx_icone((GfxRect){ cx - ic * 0.5f, yc - ic * 0.5f, ic, ic }, j->l[i].icone, 0.949f, j->l[i].cartao == 2 ? 0.36f : 0.788f, j->l[i].cartao == 2 ? 0.36f : 0.298f, al);
         else gfx_icone((GfxRect){ cx - ic * 0.5f, yc - ic * 0.5f, ic, ic }, j->l[i].icone, 1, 1, 1, al); }
     }
-  gfx_cor((GfxRect){ rx + rw * (float)vivo - 11.0f, yc - 11.0f, 22.0f, 22.0f }, 0.5f, GFX_TOK_RGB(NV_C_STATUS_RED), a);
+  gfx_cor((GfxRect){ rx + rw * (float)vivo - 11.0f, yc - 11.0f, 22.0f, 22.0f }, 0.5f, GFX_TOK_RGB(NV_C_PRESSURE_CRIT), a);
   // Rotulo do foco, sobre o lance.
   if (j->foco >= 0 && (j->oculto || j->foco < j->n)) {
     const char *t1 = j->oculto ? i18n("Lances ocultos") : j->l[j->foco].tempo, *t2 = j->oculto ? "" : j->l[j->foco].titulo;
@@ -697,7 +697,7 @@ static void aovivo_osd_desenharCorpo_(const AoVivoOsd *o, float a) {
              i18n("A seguir"), hp, e->proxTit);
     lp = txt_linha_corta_bruta(txt_papel_vod(18, 500), proxBuf, GFX_TOK_BYTES(NV_C_GLASS_FG), 255, 1180.0f);
     txt_desenhar_alpha(lp, AV_OSD_X, AV_OSD_Y + 120.0f,
-                       GFX_TOK_A(NV_C_GLASS_FG_88) * a);
+                       plrui_apoio(GFX_TOK_A(NV_C_GLASS_FG_88)) * a);
   }
 
   // --- REGUA (96, 890, 1728, 24) --------------------------------------------
@@ -1027,11 +1027,11 @@ static void aovivo_erro_desenharCorpo_(const char *nome, const char *logo, const
   caixaLogo(logo, nome, (GfxRect){ x + pad, yy, 66.0f, 38.0f }, a);
   { TxtLinha nm = txt_linha_corta_bruta(txt_papel_vod(18, 500), nome && nome[0] ? nome : "Canal",
                                         GFX_TOK_BYTES(NV_C_GLASS_FG), 255, tw - 80.0f);
-    txt_desenhar_alpha(nm, x + pad + 80.0f, yy + (38.0f - (float)nm.h) * 0.5f, a * GFX_TOK_A(NV_C_GLASS_FG_66)); }
+    txt_desenhar_alpha(nm, x + pad + 80.0f, yy + (38.0f - (float)nm.h) * 0.5f, a * plrui_apoio(GFX_TOK_A(NV_C_GLASS_FG_66))); }
   yy += 38.0f + 8.0f;
   txt_bloco_corta(TXT_ILHA_PERGUNTA, tit, GFX_TOK_BYTES(NV_C_GLASS_FG), x + pad, yy, tw, lead, a, 2);
   yy += hTit + 14.0f;
-  txt_bloco_corta(txt_papel_vod(22, 400), dc, GFX_TOK_BYTES(NV_C_GLASS_FG), x + pad, yy, tw, 30.0f, a * GFX_TOK_A(NV_C_GLASS_FG_66), 2);
+  txt_bloco_corta(txt_papel_vod(22, 400), dc, GFX_TOK_BYTES(NV_C_GLASS_FG), x + pad, yy, tw, 30.0f, a * plrui_apoio(GFX_TOK_A(NV_C_GLASS_FG_66)), 2);
   yy += hDica + 34.0f;
   { float bx = x + pad;
     for (i = 0; i < 3; i++) bx += botaoErro(bx, yy, i18n(rot[i]), ic[i], erroFocoA[i], a) + 12.0f; }

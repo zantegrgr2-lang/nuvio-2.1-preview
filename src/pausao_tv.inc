@@ -113,6 +113,8 @@ static const float ptvM = PAUSAO_X;
 // as colunas antes de medir sinopse, comentario e nomes do elenco.
 #define PTV_COL_W ((NV_TELA_W - 2.0f * ptvM - 80.0f) * 0.5f)
 #define PTV_ESQ_W fminf(760.0f, PTV_COL_W)
+// A pausa nao tem vidro atras do texto, so o veu sobre o video: 66% media 4,38:1 no video branco.
+#define PTV_APOIO plrui_apoio(0.74f)
 #define PTV_DIR_W fminf(784.0f, PTV_COL_W)
 #define PTV_DIR (NV_TELA_W - ptvM - PTV_DIR_W)
 
@@ -120,15 +122,15 @@ static const float ptvM = PAUSAO_X;
 // cresce. A caixa de clique, as ancoras e a textura branca ficam estaveis.
 static GfxRect ptvBotao(float x, int direita, const char *icone, const char *texto,
                         float maxW, float f, float a, int red) {
-  TxtLinha l = txt_linha_corta(TXT_G21B, texto, 255, 255, 255, 255, maxW - 82.0f);
-  float w = 82.0f + l.w, lift = red ? 0.0f : f, g = 4.0f * lift;
+  TxtLinha l = txt_linha_corta(TXT_CB_22B, texto, 255, 255, 255, 255, maxW - 80.0f);
+  float w = 80.0f + l.w, lift = red ? 0.0f : f, g = 4.0f * lift;
   GfxRect alvo = {direita ? x - w : x, PAUSAO_ACOES_Y, w, PLR_ACAO_H};
   if (a <= 0.004f) return alvo;
   float y = alvo.y + pausao_anim_desloc() - MOVF_SOBE_PX * lift;
   float cy = y + alvo.h * 0.5f, tx = alvo.x + 54.0f, ty = cy - l.h * 0.5f;
   GfxRect r = {alvo.x - g, y - g, w + 2.0f * g, alvo.h + 2.0f * g};
   unsigned tinta = plr_botao_acetinado(r, f, a);
-  gfx_icone((GfxRect){alvo.x + 24.0f, cy - 10.0f, 20, 20}, icone, GFX_TOK_RGB(tinta), a);
+  gfx_icone((GfxRect){alvo.x + 22.0f, cy - 11.0f, 22, 22}, icone, GFX_TOK_RGB(tinta), a);
   if (f < 1.0f) txt_desenhar_tom(l, tx, ty + 1.5f, 0, 0, 0, 0.40f * (1.0f - f) * a);
   txt_desenhar_tom(l, tx, ty, GFX_TOK_RGB(tinta), a);
   return alvo;
@@ -158,7 +160,7 @@ static void ptvComentario(int i, float dx, float dy, float a) {
     if (cm.nota > 0) { snprintf(b, sizeof b, "%d/10", cm.nota); ptvTexto(TXT_LOG_19B, b, x, 679.0f + dy, 100, 0, 243, a); x += (float)txt_largura(TXT_LOG_19B, b) + 14.0f; }
     { char c[40]; snprintf(c, sizeof c, i18n("%d curtidas"), cm.curtidas);
       snprintf(b, sizeof b, "%s  \xc2\xb7  %s  \xc2\xb7  Trakt", cm.autor, c); }
-    ptvTexto(TXT_G18M, b, x, 679.0f + dy, PTV_DIR_W - 224.0f, 0, 243, a * 0.66f); }
+    ptvTexto(TXT_G18M, b, x, 679.0f + dy, PTV_DIR_W - 224.0f, 0, 243, a * PTV_APOIO); }
 }
 
 static void ptvMarca(const CatItem *c, const char *marca, GLuint logo, float y, float w, float h, float a) {
@@ -242,7 +244,7 @@ static void ptvDesenhar(Uint32 agora, const PausaoCena *cena) {
         int duas = nw > 0.0f && mw + aw + 24.0f + nw > PTV_ESQ_W;
         yM = duas ? 658.0f : 702.0f;
         ptvTexto(TXT_ILHA_ITEM, meta, x, yM + sobe, mw, 0, 243, a);
-        if (aw > 0.0f) ptvTexto(TXT_G22M, ano, x + mw + 20.0f, yM + sobe, aw - 20.0f, 0, 243, a * 0.66f);
+        if (aw > 0.0f) ptvTexto(TXT_G22M, ano, x + mw + 20.0f, yM + sobe, aw - 20.0f, 0, 243, a * PTV_APOIO);
         if (nw > 0.0f) { notasui_modo_icone(1); notasui_desenhar_linha_vao(&notas, duas ? x : x + mw + aw + 24.0f, (duas ? 702.0f : yM) + sobe, 24.0f, a); notasui_modo_icone(0); }
         yLogo = yM - 14.0f - 24.0f - lh; }
     }
@@ -321,7 +323,7 @@ static void ptvDesenhar(Uint32 agora, const PausaoCena *cena) {
           if (t) { gfx_tex_aspect_atual = tex_aspecto(foto); gfx_rect(r, t, GFX_ARTE_M6, 0, 0, 0, 16.0f / s, 1, 1, 1, b); gfx_tex_aspect_atual = 0.0f; }
           else { char ini[9]; pausao_iniciais(c->elenco[i].nome, ini, sizeof ini); ptvTexto(TXT_ILHA_ITEM, ini, r.x + s * 0.5f, r.y + s * 0.5f, 100, 2, 230, b); }
           ptvTexto(TXT_LOG_19B, c->elenco[i].nome, x + 56.0f, y + 133.0f + 2 * f, passo - 2, 2, 243, b);
-          ptvTexto(TXT_G18M, c->elenco[i].papel, x + 56.0f, y + 156.0f + 2 * f, passo - 2, 2, 243, b * 0.66f);
+          ptvTexto(TXT_G18M, c->elenco[i].papel, x + 56.0f, y + 156.0f + 2 * f, passo - 2, 2, 243, b * PTV_APOIO);
           // Em filmes a foto e a legenda sao informativas. Um anteparo com
           // os dois callbacks nulos absorve o clique antes do fundo Retomar.
           if (ficha) ponteiro_alvo(x + 56.0f - passo * 0.5f, 720.0f + dy, passo, 168,

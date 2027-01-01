@@ -38,6 +38,10 @@ int addons_consultar(const char *id, const char *tipo, const char *base, int fio
   (void)id; (void)tipo; (void)base; (void)fios; (void)cancelado; (void)ctx;
   *saida = NULL; return 0;
 }
+int addons_consultar_vizinho(const char *id, const char *tipo, const char *base,
+                             int (*cancelado)(void *), void *ctx, Stream **saida, uint64_t sessao) {
+  return addons_consultar_sessao(id, tipo, base, 1, cancelado, ctx, saida, sessao);
+}
 int addons_consultar_sessao(const char *id, const char *tipo, const char *base, int fios,
                             int (*cancelado)(void *), void *ctx, Stream **saida, uint64_t se) {
   (void)se;
@@ -212,6 +216,9 @@ void gfx_rect(GfxRect r, GLuint tex, GfxModo modo, float foco, float px, float p
   (void)r; (void)tex; (void)modo; (void)foco; (void)px; (void)py;
   (void)raio; (void)cr; (void)cg; (void)cb; (void)ca;
 }
+float gfx_escala_tela_txt(void) { return 1.0f; }
+float gfx_escala_txt_entrar(void) { return 1.0f; }
+void gfx_escala_sair(float a) { (void)a; }
 void gfx_cor(GfxRect r, float raio, float cr, float cg, float cb, float ca) {
   (void)r; (void)raio; (void)cr; (void)cg; (void)cb; (void)ca;
 }

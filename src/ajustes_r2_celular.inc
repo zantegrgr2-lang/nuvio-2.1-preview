@@ -101,6 +101,7 @@ static const PsPagina *psPg(int pag) {
 static int clFalhou(void) { return CL.par.estado == COMP_PAR_EXPIRADO || CL.par.estado == COMP_PAR_ERRO || CL.par.estado == COMP_PAR_RECUSADO || CL.par.estado == COMP_PAR_BLOQUEADO; }
 static void clFechar(void) {
   if (CL.cena == CL_CONECTAR && CL.par.estado != COMP_PAR_CONFIRMADO) clCancelar();
+  CL.par.estado = COMP_PAR_NENHUM;
   CL.cena = CL_FORA; CL.armado = CL.pendente = 0; clLer(1);
 }
 static void clConectar(void) {
@@ -126,30 +127,41 @@ static void clPasso(void) {
   if (CL.cena == CL_GERIR) { clLer(0); if (!clAtual() && !clCarregando()) clFechar(); return; }
   { int falhava = clFalhou(); clPar(&CL.par); if (clFalhou() && !falhava && !CL.pendente) CL.foco = CL_F_OUTRO; }
   if (CL.par.estado == COMP_PAR_CONFIRMADO) { clRecarregar(); clFechar(); return; }   // o aviso "Celular conectado" e do companion
+  if (CL.par.estado == COMP_PAR_CONFIRMANDO) return;
   if ((CL.par.estado == COMP_PAR_PENDENTE) != CL.pendente) { CL.pendente = !CL.pendente; CL.foco = CL.pendente ? CL_F_NAO : clFalhou() ? CL_F_OUTRO : CL_F_CANCELAR; }
   if (!CL.pendente && CL.foco == CL_F_OUTRO && !clFalhou()) CL.foco = CL_F_CANCELAR;
 }
 static void clExecutar(int a) {
+  if (CL.par.estado == COMP_PAR_CONFIRMANDO) return;
   switch (a) {
     case CL_F_PERFIL: case CL_F_CASA: if (CL.casa != (a == CL_F_CASA)) { CL.casa = a == CL_F_CASA; clParear(CL.casa); } break;
     case CL_F_CANCELAR: clFechar(); break;
     case CL_F_OUTRO: clParear(CL.casa); CL.foco = CL_F_CANCELAR; break;
-    case CL_F_NAO: case CL_F_SIM: if (CL.par.celId[0]) clDecidir(CL.par.celId, a == CL_F_SIM); break;
+    case CL_F_NAO: case CL_F_SIM:
+      if (CL.par.celId[0] && CL.par.estado == COMP_PAR_PENDENTE) {
+        clDecidir(CL.par.celId, a == CL_F_SIM);
+        if (a == CL_F_SIM) CL.par.estado = COMP_PAR_CONFIRMANDO;
+      }
+      break;
     case CL_F_CHAMAR: if (clChamar(CL.id)) CL.chamou = SDL_GetTicks() | 1u; else uxNotificar("Não foi possível agora. Tente novamente."); break;
     case CL_F_SAIR:
       if (!CL.armado) { CL.armado = 1; break; }
-      if (clRevogar(CL.id)) { clFechar(); uxNotificar("Celular desconectado."); } else CL.armado = 0;
+      CL.armado = 0;
+      if (!clRevogar(CL.id)) uxNotificar("Não foi possível agora. Tente novamente.");
+      else { clLer(1); if (!clAtual()) clFechar(); }   // clPasso fecha após a confirmação da API
       break;
   }
 }
 static void clEvento(SDL_Keycode k) {
   int f = CL.foco, dx = k == SDLK_RIGHT ? 1 : k == SDLK_LEFT ? -1 : 0, dy = k == SDLK_DOWN ? 1 : k == SDLK_UP ? -1 : 0;
   if (uxVoltar(k)) {
-    if (CL.armado) CL.armado = 0;
+    if (CL.par.estado == COMP_PAR_CONFIRMANDO) clFechar();
+    else if (CL.armado) CL.armado = 0;
     else if (CL.pendente) clExecutar(CL_F_NAO);   // Voltar nunca permite
     else clFechar();
     return;
   }
+  if (CL.par.estado == COMP_PAR_CONFIRMANDO) return;
   if (uxOk(k) || k == SDLK_SPACE) { clExecutar(f); return; }
   if (!dx && !dy) return;
   if (CL.cena == CL_GERIR) {
@@ -183,6 +195,10 @@ static void clCenaConectar(TfCena *c) {
     snprintf(s, sizeof s, "%s: %s", i18n("Usar com"), i18n(clEscopo(CL.par.celEscopoCasa || CL.casa)));
     tfTexto(c, TXT_AJ_TEXTO, s, 200, AC_Y + 104, c->w - 280, AC_88, TF_ESQ);
     tfBloco(c, TXT_AJ_TEXTO, i18n("Este celular poderá buscar, controlar a TV, votar em grupo, escrever resenhas e importar do Letterboxd. Também poderá digitar, editar canais e fontes e ver o registro da TV."), 76, AC_Y + 172, c->w - 152, 31, AC_88, 4);
+    if (CL.par.estado == COMP_PAR_CONFIRMANDO) {
+      tfTexto(c, TXT_AJ_TEXTO, i18n("Conectando…"), 76, AC_Y + 366, c->w - 152, AC_FG, TF_ESQ);
+      return;
+    }
     x = 76;
     x += acBotao(c, x, AC_Y + 338, 0, NULL, i18n("Agora não"), CL.foco == CL_F_NAO, 1, clPont, clAgir, CL_F_NAO) + 12;
     acBotao(c, x, AC_Y + 338, 0, "aj_check", i18n("Permitir"), CL.foco == CL_F_SIM, 1, clPont, clAgir, CL_F_SIM);
@@ -204,7 +220,7 @@ static void clCenaConectar(TfCena *c) {
   }
   if (ok && CL.par.restanteS > 0) snprintf(s, sizeof s, i18n("Esperando o celular · vale por %d:%02d"), CL.par.restanteS / 60, CL.par.restanteS % 60);
   else snprintf(s, sizeof s, "%s", i18n(CL.par.estado == COMP_PAR_RECUSADO ? "Você não permitiu este celular." : CL.par.estado == COMP_PAR_EXPIRADO ? "O código venceu." : falha ? "Não foi possível agora. Tente novamente." : "Preparando o código…"));
-  acEstado(c, 70, AC_Y + 86 + q + (ok ? 96 : 32), falha ? NV_C_V3_ERRO : NV_C_STATUS_YELLOW, s, cw - 60);
+  acEstado(c, 70, AC_Y + 86 + q + (ok ? 96 : 32), falha ? NV_C_PRESSURE_CRIT : NV_C_PRESSURE_WARN, s, cw - 60);
   if (falha) x += acBotao(c, x, y, 0, "aj_refresh-cw", i18n("Pedir outro código"), CL.foco == CL_F_OUTRO, 1, clPont, clAgir, CL_F_OUTRO) + 12;
   acBotao(c, x, y, 0, NULL, i18n("Cancelar"), CL.foco == CL_F_CANCELAR, 1, clPont, clAgir, CL_F_CANCELAR);
   tfTexto(c, TXT_G26B, i18n("Com quem ele funciona"), x2 + 30, AC_Y + 47, cw - 60, AC_FG, TF_ESQ);
@@ -228,7 +244,7 @@ static void clCenaGerir(TfCena *c) {
   acLinha(c, (GfxRect){ AC_PAD, AC_Y + AC_LP, wl, AC_LN }, "aj_unplug", i18n(CL.armado ? "Desconectar mesmo?" : "Desconectar"),
           i18n(CL.armado ? "OK de novo desconecta. Qualquer seta cancela." : "Ele perde o acesso a esta TV na hora"), CL.foco == CL_F_SAIR, clPont, clAgir, CL_F_SAIR);
   tfLivre(c, clIconeDes, (GfxRect){ x2 + 30, AC_Y + 30, 84, 84 }, 0);
-  acEstado(c, x2 + 138, AC_Y + 72, d->online ? NV_C_V3_OK : NV_C_GLASS_FG_38, clVisto(d, v, sizeof v), w2 - 168);
+  acEstado(c, x2 + 138, AC_Y + 72, d->online ? NV_C_PRESSURE_OK : NV_C_GLASS_FG_38, clVisto(d, v, sizeof v), w2 - 168);
   y = AC_Y + 146;
   y = acDado(c, x2 + 30, y, w2 - 60, i18n("Usar com"), i18n(clEscopo(d->escopoCasa)));
   y = acDado(c, x2 + 30, y, w2 - 60, i18n("Notificações"), i18n(d->pushAtivo ? "Ligado" : "Desligado"));

@@ -68,8 +68,15 @@ void marco(const char *s) { (void)s; }
 const char *ling_audio(void) { return ""; }
 const char *ling_audio_preferido(void) { return ""; }
 int ajustes_audio_normalizar(void) { return 0; }
+static int presetManual;
+int ajustes_buffer_preset(void) { return presetManual; }
 static int tunneling;
 int ajustes_tunneling(void) { return tunneling; }
+#ifndef NV_TESTE_AUDIOEXT_REAL
+// Selecting a track from the title must never enter the donor path.
+void audioext_definir_faixa(int stream) { (void)stream; abort(); }
+void audioext_lembrar_faixa_serie(const AudioExtFaixa *f) { (void)f; abort(); }
+#endif
 static int pressao = -1;   // last tex_pressao_reproducao() value
 void tex_pressao_reproducao(int l) { pressao = l; }
 
@@ -90,7 +97,14 @@ static jmethodID JNICALL metodo(JNIEnv *e, jclass c, const char *nome, const cha
   if (!strcmp(nome, "buffer")) return semCache ? NULL : (jmethodID)(uintptr_t)16;
   if (!strcmp(nome, "cacheTitle")) return semCache ? NULL : (jmethodID)(uintptr_t)17;
   if (!strcmp(nome, "descartarGuardado")) return semCache ? NULL : (jmethodID)(uintptr_t)18;
+  if (!strcmp(nome, "escolher")) {
+    assert(!strcmp(sig, "(II)V"));
+    return (jmethodID)(uintptr_t)19;
+  }
   if (!strcmp(nome, "velocidade")) return semCache ? NULL : (jmethodID)(uintptr_t)15;
+  if (!strcmp(nome, "destinoConferido")) return semCache ? NULL : (jmethodID)(uintptr_t)20;
+  if (!strcmp(nome, "preparar")) return (jmethodID)(uintptr_t)21;
+  if (!strcmp(nome, "destinoEsquecer")) return semCache ? NULL : (jmethodID)(uintptr_t)22;
   return (jmethodID)(uintptr_t)1;
 }
 // The fake jstring is the ASCII text itself, so the call log can print it.
@@ -118,6 +132,17 @@ static void JNICALL chamar(JNIEnv *e, jclass c, jmethodID m, ...) {
     case 16: snprintf(b, sizeof b, "B%d", va_arg(ap, jint)); anota(b); break;
     case 17: anota("T"); anota((const char *)va_arg(ap, jstring)); anota(";"); break;
     case 18: anota("D"); break;
+    case 20: anota("F"); anota((const char *)va_arg(ap, jstring)); (void)va_arg(ap, jstring);
+             anota(">"); anota((const char *)va_arg(ap, jstring)); anota(";"); break;
+    case 21: anota("R"); break;
+    case 22: anota("E"); anota((const char *)va_arg(ap, jstring)); anota(";"); break;
+    case 19: {
+      jint tipo = va_arg(ap, jint);
+      jint numero = va_arg(ap, jint);
+      snprintf(b, sizeof b, "E%d:%d;", tipo, numero);
+      anota(b);
+      break;
+    }
     default: break;
   }
   va_end(ap);
@@ -163,6 +188,35 @@ int main(void) {
   semEnv = 0;
   assert(pressao == -1);
 
+  // The address the source check followed reaches Kotlin before the open or the
+  // preparation of that same URL, once.
+  video_android_destino_lembrar("https://a.invalid/x", "https://cdn.invalid/1", "", 7);
+  registro[0] = 0;
+  assert(video_tocar("https://example.invalid/trailer.mp4") && !strcmp(registro, "A"));
+  registro[0] = 0;
+  assert(video_tocar("https://a.invalid/x"));
+  assert(!strcmp(registro, "Fhttps://a.invalid/x>https://cdn.invalid/1;A"));
+  registro[0] = 0;
+  assert(video_tocar("https://a.invalid/x") && !strcmp(registro, "A"));
+  Java_space_nuvio_nativelegacy_NvPlayer_nativePreparoRede(&env, NULL, JNI_TRUE);
+  video_android_destino_lembrar("https://a.invalid/x", "https://cdn.invalid/2", "", 7);
+  registro[0] = 0;
+  assert(video_precarregar("https://a.invalid/x", "", 0, 0, 0, 0, 5, "", 0));
+  assert(!strcmp(registro, "Fhttps://a.invalid/x>https://cdn.invalid/2;R"));
+  Java_space_nuvio_nativelegacy_NvPlayer_nativePreparoRede(&env, NULL, JNI_FALSE);
+  // The source was given up: both the pending address here and the one kept in
+  // Kotlin go away, for that URL only.
+  assert(video_tocar("https://a.invalid/x"));
+  video_android_destino_lembrar("https://a.invalid/x", "https://cdn.invalid/3", "", 7);
+  video_android_destino_lembrar("https://b.invalid/y", "https://cdn.invalid/4", "", 7);
+  registro[0] = 0;
+  video_android_destino_esquecer();
+  assert(!strcmp(registro, "Ehttps://a.invalid/x;"));
+  registro[0] = 0;
+  assert(video_tocar("https://a.invalid/x") && !strcmp(registro, "A"));
+  registro[0] = 0;
+  assert(video_tocar("https://b.invalid/y") && !strcmp(registro, "Fhttps://b.invalid/y>https://cdn.invalid/4;A"));
+
   // Player session, cache 512: the limit goes BEFORE the open; volume 100 is
   // not sent.
   cacheboost_sessao();
@@ -170,6 +224,11 @@ int main(void) {
   cacheboost_backend_cache(512);
   assert(video_tocar_posicao("https://example.invalid/filme.mkv", 0));
   assert(!strcmp(registro, "C512A"));
+  assert(Java_space_nuvio_nativelegacy_NvPlayer_nativePartidaPermitida(&env, NULL, sessao));
+  assert(!Java_space_nuvio_nativelegacy_NvPlayer_nativePartidaPermitida(&env, NULL, sessao - 1));
+  video_velocidade(200);
+  assert(!Java_space_nuvio_nativelegacy_NvPlayer_nativePartidaPermitida(&env, NULL, sessao));
+  video_velocidade(100);
   assert(pressao == 1);   // full-screen player caps the texture cache
 
   // WARM RESUME (#492): the title armed with the cache crosses JNI before the
@@ -177,7 +236,11 @@ int main(void) {
   registro[0] = 0;
   cacheboost_backend_cache(512);
   cacheboost_backend_titulo("tt1:2:3");
+  presetManual = 3;
+  cacheboost_backend_buffer(0);  // manual reduzido pela RAM
   assert(video_tocar_posicao("https://example.invalid/filme.mkv", 0));
+  assert(!Java_space_nuvio_nativelegacy_NvPlayer_nativePartidaPermitida(&env, NULL, sessao));
+  presetManual = 0;
   assert(!strcmp(registro, "Ttt1:2:3;A"));
   registro[0] = 0;
   cacheboost_backend_cache(512);
@@ -344,6 +407,20 @@ int main(void) {
   assert(video_audio_atraso_suportado() && audioQuadro() == 0);
   video_audio_atraso_definir(200);
   assert(video_audio_atraso_obter() == 200 && audioQuadro() == 200);
+  // Row indices differ from the track numbers passed to NvPlayer.escolher.
+  nAudio = 2;
+  faixaAudio[0].numero = 3;
+  faixaAudio[1].numero = 7;
+  registro[0] = 0;
+  video_escolher_audio(1);
+  assert(video_audio_atual() == 1 && !strcmp(registro, "E0:7;"));
+  Java_space_nuvio_nativelegacy_NvPlayer_nativeAudioSaidaModo(&env, NULL, 1, JNI_FALSE, JNI_FALSE, JNI_FALSE);
+  assert(!video_audio_atraso_suportado() && video_audio_atraso_obter() == 0 && audioQuadro() == 0);
+  video_escolher_audio(0);
+  assert(video_audio_atual() == 0 && !strcmp(registro, "E0:7;E0:3;"));
+  assert(!video_audio_atraso_suportado() && audioQuadro() == 0);
+  audioPcm(1);
+  assert(video_audio_atraso_suportado() && video_audio_atraso_obter() == 200 && audioQuadro() == 200);
   assert(abrirSessao(0, 0));                  // reconnection / decoder fallback
   audioSessao(2);
   assert(!video_audio_atraso_suportado() && audioQuadro() == 0);
@@ -366,6 +443,27 @@ int main(void) {
   assert(video_tocar_posicao("https://example.invalid/outro.mkv", 0));
   audioSessao(5); audioPcm(5);
   assert(video_audio_atraso_suportado() && audioQuadro() == 0);
+
+  // A quieter session keeps its attenuation across a bitstream reconnect.
+  // Only the current AudioTrack can restore the requested advance.
+  video_audio_atraso_definir(-150);
+  registro[0] = 0;
+  cacheboost_backend_ganho(cacheboost_volume_passo(-1));
+  assert(!strcmp(registro, "G90") && audioQuadro() == -150);
+  registro[0] = 0;
+  assert(abrirSessao(0, 0));
+  assert(!strcmp(registro, "AG90"));
+  audioSessao(6);
+  Java_space_nuvio_nativelegacy_NvPlayer_nativeAudioEstado(&env, NULL, 2);
+  Java_space_nuvio_nativelegacy_NvPlayer_nativeAudioSaidaModo(&env, NULL, 6, JNI_FALSE, JNI_FALSE, JNI_FALSE);
+  assert(cacheboost_volume() == 90 && cacheboost_volume_teto() == 100);
+  audioPcm(5);  // late output callback after the new player confirmed bitstream
+  assert(!video_audio_atraso_suportado() && video_audio_atraso_obter() == 0 && audioQuadro() == 0);
+  Java_space_nuvio_nativelegacy_NvPlayer_nativeAudioEstado(&env, NULL, 1);
+  assert(cacheboost_volume_teto() == CB_VOL_MAX && audioQuadro() == 0);
+  audioPcm(6);
+  assert(video_audio_atraso_suportado() && video_audio_atraso_obter() == -150 && audioQuadro() == -150);
+  assert(cacheboost_volume() == 90);
 
   // An older Kotlin shell without cache()/ganho()/buffer(): open still works.
   semCache = 1;

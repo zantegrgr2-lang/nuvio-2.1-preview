@@ -1,7 +1,8 @@
 // TV title document. Coordinates are local to the section in recalcularLayout.
 #define ROL_TXT(p) txt_papel(NV_TXT_##p##_SIZE, NV_TXT_##p##_WEIGHT)
 #define ROL_X 120.0f
-#define ROL_W 1680.0f
+// A 90% a camada mede 2133: a coluna vai ate a mesma margem dos dois lados.
+#define ROL_W (gfx_escala_txt() < 1.0f ? fmaxf(1680.0f, NV_TELA_W - 2.0f * ROL_X) : 1680.0f)
 #define ROL_PASSO 460.0f
 #define ROL_LOGO_W 300.0f
 
@@ -226,7 +227,7 @@ static void rolagemTemporadas(float y, float a) {
   // mesma politica das molas de foco e secao.
   if (anim_politica_reduzida) rolagemTempDesl = dest;
   else {
-    rolagemTempDesl += (dest - rolagemTempDesl) * .35f;
+    rolagemTempDesl += (dest - rolagemTempDesl) * anim_fracao_quadro(.35f);
     if (fabsf(dest - rolagemTempDesl) < .5f) rolagemTempDesl = dest;
   }
   GfxRecorteAnt recorte = gfx_recorte_dentro(ROL_X, y - 4, ROL_TEMP_DIR - ROL_X, 56 + 8);
@@ -251,7 +252,7 @@ static void rolagemVeus(float s, int veusFixos) {
   float sobe = rolagemSubida();
   if (!veusFixos) {
     if (sobe > 0) gfx_transformar(0,0,1,0,-sobe);
-    dethero_veus(s);
+    cinemaPintar(s);
     if (sobe > 0) gfx_sem_transformar();
   }
   if (rolagemPouso < 1) {
@@ -438,7 +439,7 @@ static GfxRect rolagemRect(int r, float docY, float distancia, float f) {
       passo=624; w=800-420*fminf(d,1); h=320;
       y=280+175*fminf(d,1); break;
   }
-  return detalheEscala((GfxRect){NV_TELA_W*.5f+distancia*passo-w*.5f,docY+y,w,h},f,NV_FOCUS_SCALE-1);
+  return detalheEscala((GfxRect){NV_TELA_W*.5f+distancia*passo-w*.5f,docY+y,w,h},f,FOCO_ZOOM);
 }
 
 static int rolagemMostraRotulo(GfxRect r) {

@@ -3,7 +3,7 @@
 //   node --test servidor/juntos/teste-tv.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { register } from "node:module";
@@ -738,6 +738,7 @@ test("TvLogica Onda 5: espelho compacto, comandos novos e ocultacao estrita em P
     acento: "6468D9",
     acentoTinta: "ffffff",
     acentoMarca: "bec6fe",
+    acentoImersivo: 1,
   });
   const snap = enviosPara(estOut, "cel:cel-o5", "estado")[0];
   assert.equal(snap.estado.grupoCod, "619482");
@@ -753,6 +754,7 @@ test("TvLogica Onda 5: espelho compacto, comandos novos e ocultacao estrita em P
   assert.equal(snap.estado.acento, "6468d9");
   assert.equal(snap.estado.acentoTinta, "ffffff");
   assert.equal(snap.estado.acentoMarca, "bec6fe");
+  assert.equal(snap.estado.acentoImersivo, 1);
 
   // Cor malformada nao passa e nao apaga a que havia
   const corRuim = l.mensagem(tvCx, { t: "estado", titulo: "Outro", acento: "red;}" });
@@ -794,6 +796,7 @@ test("TvLogica Onda 5: espelho compacto, comandos novos e ocultacao estrita em P
   assert.equal(snapPin.estado.resenhaImdb, undefined);
   assert.equal(snapPin.estado.diarioTotal, undefined);
   assert.equal(snapPin.estado.acento, undefined);
+  assert.equal(snapPin.estado.acentoImersivo, undefined);
   const intEstado = l.serializar().estado;
   assert.equal(intEstado.grupoCod, "");
   assert.equal(intEstado.grupoVencedor, "");
@@ -849,8 +852,10 @@ function contextoCompanion(script, serviceWorker, opcoes = {}) {
   };
   if (opcoes.w) Object.assign(ctx.window, {
     innerWidth: opcoes.w, innerHeight: opcoes.h,
-    matchMedia: (s) => ({ matches: s === "(pointer: coarse)" }),
+    matchMedia: (s) => ({ matches: opcoes.coarse === false ? false : s === "(pointer: coarse)" }),
   });
+  if (opcoes.pontos !== undefined) ctx.navigator.maxTouchPoints = opcoes.pontos;
+  if (opcoes.userAgent) ctx.navigator.userAgent = opcoes.userAgent;
   vm.createContext(ctx);
   vm.runInContext(script, ctx);
   return ctx;
@@ -862,7 +867,7 @@ function contextoCompanion(script, serviceWorker, opcoes = {}) {
 async function companion21(opcoes = {}) {
   const u = new URL("https://juntos.test/c");
   const html = await respostaCompanion(new Request(u), u, {}).text();
-  const ctx = contextoCompanion(html.match(/<script>([\s\S]*?)<\/script>/)[1], null, opcoes);
+  const ctx = contextoCompanion(html.match(/<script nonce="[0-9a-f]{32}">([\s\S]*?)<\/script>/)[1], null, opcoes);
   const executar = (s) => vm.runInContext(s, ctx);
   ctx.executar = executar;
   ctx.AbortController = AbortController;
@@ -872,7 +877,7 @@ async function companion21(opcoes = {}) {
 }
 
 test("2.1 • o guia inicia nas três posturas e libera o código só com seis dígitos", async () => {
-  for (const [w, h, pose] of [[960, 624, "aberto"], [654, 842, "mesa"], [462, 664, "fechado"]]) {
+  for (const [w, h, pose] of [[951, 669, "aberto"], [654, 842, "mesa"], [466, 678, "fechado"]]) {
     const { executar } = await companion21({ w, h });
     assert.equal(executar("nPose"), pose);
     assert.equal(executar("nPrimeira().k"), "boas-vindas");
@@ -881,6 +886,28 @@ test("2.1 • o guia inicia nas três posturas e libera o código só com seis d
     assert.match(executar("nVerParear().html"), /Entrar na votação/);
     assert.equal(executar('nDigitarQr(); nQr.manual'), true);
   }
+});
+
+test("2.1 • Duo com ponteiro fine usa os pontos de toque para abrir o layout lateral", async () => {
+  const apple = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)";
+  const { executar } = await companion21({ w: 466, h: 678, coarse: false, pontos: 5, userAgent: apple });
+  assert.equal(executar("nPose"), "fechado");
+  assert.equal(executar("document.documentElement.dataset.duo"), "fechado");
+  for (const [w, h] of [[390, 844], [390, 645], [414, 628], [411, 659]]) {
+    const comum = await companion21({ w, h, coarse: true, pontos: 5, userAgent: apple });
+    assert.equal(comum.executar("nPose"), "", w + "x" + h + " e celular comum, nao Duo");
+  }
+  const toque = await companion21({ w: 1366, h: 650, coarse: false, pontos: 10, userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" });
+  assert.equal(toque.executar("nPose"), "", "notebook com toque nao vira Duo");
+  const desktop = await companion21({ w: 1440, h: 900, coarse: false, pontos: 0 });
+  assert.equal(desktop.executar("nPose"), "");
+});
+
+test("Companion UI: bloqueio no Duo usa o painel principal e nao deixa coluna vazia", () => {
+  const { rodar } = contextoUiTvs();
+  const v = rodar('st.snap = { status: "restrito", tvOnline: 1, tela: "home", estado: { tela: "home" } }; nBloqueio(st.snap)');
+  assert.equal(v.esq, "");
+  assert.match(v.html, /Escolha de perfil/);
 });
 
 test("2.1 • a identidade instalada tem tamanhos reais, ícone recortável e de uma cor", async () => {
@@ -1194,6 +1221,325 @@ test("Companion: a pagina usa a cor de destaque do perfil e guarda para a proxim
   assert.deepEqual(vars, {});
 });
 
+function contextoComStorage(local, sessao, userAgent = "") {
+  const ctx = contextoCompanion("");
+  if (userAgent) ctx.navigator.userAgent = userAgent;
+  ctx.localStorage = {
+    getItem: (k) => local.get(k) || null,
+    setItem: (k, v) => local.set(k, String(v)),
+    removeItem: (k) => local.delete(k),
+  };
+  ctx.sessionStorage = {
+    getItem: (k) => sessao.get(k) || null,
+    setItem: (k, v) => sessao.set(k, String(v)),
+    removeItem: (k) => sessao.delete(k),
+  };
+  vm.runInContext(paginaCompanion().match(/<script>([\s\S]*?)<\/script>/)[1], ctx);
+  return ctx;
+}
+
+test("Companion multi-TV: migra v1, troca sem revogar e remove so a TV escolhida", () => {
+  const a = { tvId: "sala", celId: "um", celSegredo: "segredo-sala", nomeTv: "Sala", nomeCel: "Pixel" };
+  const b = { tvId: "quarto", celId: "dois", celSegredo: "segredo-quarto", nomeTv: "Quarto", nomeCel: "Pixel" };
+  const local = new Map([["nuvio_companion_v1", JSON.stringify(a)]]);
+  const ctx = contextoComStorage(local, new Map());
+  const e = (s) => vm.runInContext(s, ctx);
+  e("retomarTv = () => {}");
+  assert.equal(e("st.cred.tvId"), "sala");
+  assert.equal(e("gravarVinculo(" + JSON.stringify(b) + ", { reativar: true })"), true);
+  assert.equal(e("st.cred.tvId"), "sala", "adicionar nao troca a TV ativa");
+  assert.deepEqual(Array.from(e("listarTvsLocais().map((x) => x.tvId).sort()")), ["quarto", "sala"]);
+  const v2 = JSON.parse(local.get("nuvio_companion_v2"));
+  assert.deepEqual(Object.keys(v2.vinculos).sort(), ["quarto", "sala"]);
+
+  assert.equal(e('ativarTv("quarto", { retomar: false })'), true);
+  assert.equal(e("st.cred.tvId"), "quarto");
+  assert.equal(JSON.parse(local.get("nuvio_companion_v1")).tvId, "quarto", "espelho v1 acompanha a ativa");
+  e('desconectarLocal("")');
+  assert.equal(e("st.cred.tvId"), "sala", "remover a ativa cai para a outra TV");
+  const depois = JSON.parse(local.get("nuvio_companion_v2"));
+  assert.equal(depois.vinculos.quarto, undefined);
+  assert.equal(depois.removidos.quarto.celId, "dois");
+  assert.equal(JSON.parse(local.get("nuvio_companion_v1")).tvId, "sala");
+});
+
+test("Companion multi-TV: troca em outra aba nao rouba a ativa e remocao remota nao ressuscita", () => {
+  const a = { tvId: "sala", celId: "um", celSegredo: "segredo-sala", nomeTv: "Sala" };
+  const b = { tvId: "quarto", celId: "dois", celSegredo: "segredo-quarto", nomeTv: "Quarto" };
+  const local = new Map();
+  const primeiro = contextoComStorage(local, new Map());
+  const e1 = (s) => vm.runInContext(s, primeiro);
+  e1("retomarTv = () => {}");
+  e1("gravarVinculo(" + JSON.stringify(a) + ", { reativar: true, ativar: true })");
+  e1("gravarVinculo(" + JSON.stringify(b) + ", { reativar: true })");
+
+  const sessao2 = new Map([["nuvio_companion_tv_ativa_v1", "quarto"]]);
+  const segundo = contextoComStorage(local, sessao2);
+  const e2 = (s) => vm.runInContext(s, segundo);
+  e2("retomarTv = () => {}");
+  assert.equal(e2("st.cred.tvId"), "quarto");
+  e1('ativarTv("sala", { retomar: false })');
+  e2("adotarVinculoDeOutraAba()");
+  assert.equal(e2("st.cred.tvId"), "quarto", "a aba mantem sua TV ativa");
+
+  e1('ativarTv("quarto", { retomar: false })');
+  e1('desconectarLocal("")');
+  assert.equal(e2("adotarVinculoDeOutraAba()"), true);
+  assert.equal(e2("st.cred.tvId"), "sala", "a TV removida sai da outra aba e cai para a restante");
+  e2("adotarVinculoDeOutraAba()");
+  const v2 = JSON.parse(local.get("nuvio_companion_v2"));
+  assert.equal(v2.vinculos.quarto, undefined, "tombstone impede a volta do vinculo antigo");
+});
+
+test("Companion multi-TV: pareamento adicional nao se autodescarta e ativa a nova TV", async () => {
+  const a = { tvId: "sala", celId: "um", celSegredo: "segredo-sala", nomeTv: "Sala", nomeCel: "Pixel" };
+  const b = { tvId: "quarto", celId: "dois", celSegredo: "segredo-quarto", nomeTv: "Quarto", nomeCel: "Pixel", perfilDono: 1, expira: 1234 };
+  const local = new Map([["nuvio_companion_v1", JSON.stringify(a)]]);
+  const sessao = new Map();
+  const ctx = contextoComStorage(local, sessao);
+  const e = (s) => vm.runInContext(s, ctx);
+  const chamadas = [];
+  e("retomarTv = () => {}; conectarWs = () => {}; agendarPollPendente = () => {}");
+  ctx.postApi = async (rota, corpo) => {
+    chamadas.push({ rota, corpo });
+    if (rota === "/v1/companion/parear/resgatar") {
+      return { ok: true, status: 200, dados: { ...b, estado: "pendente", ws: "", bilhete: "bilhete-b", vapidPublica: "" } };
+    }
+    if (rota === "/v1/companion/celular/sessao") {
+      return { ok: true, status: 200, dados: { ...b, estado: "ativo", ws: "", bilhete: "bilhete-b", vapidPublica: "", nomeTv: "Quarto", perfilDono: 1, expira: 1234 } };
+    }
+    return { ok: true, status: 200, dados: {} };
+  };
+  e('st.codigoForm = "123 456"');
+  await e("resgatarCodigo(true)");
+  assert.equal(e("st.cred.tvId"), "quarto", "a resposta do novo pareamento nao e descartada");
+  assert.equal(e("tvAtiva"), "sala", "a TV anterior segue ativa ate a aprovacao");
+  assert.equal(await e("renovarSessao(true)"), true);
+  assert.equal(e("st.cred.tvId"), "quarto");
+  assert.equal(e("tvAtiva"), "quarto", "a TV aprovada vira a ativa da aba");
+  assert.equal(sessao.get("nuvio_companion_tv_ativa_v1"), "quarto");
+  const v2 = JSON.parse(local.get("nuvio_companion_v2"));
+  assert.deepEqual(Object.keys(v2.vinculos).sort(), ["quarto", "sala"]);
+  assert.equal(v2.ativo, "quarto");
+  assert.equal(JSON.parse(local.get("nuvio_companion_v1")).tvId, "quarto");
+  assert.equal(chamadas.some((x) => x.rota === "/v1/companion/celular/desconectar"), false,
+    "adicionar outra TV nao revoga a anterior");
+});
+
+test("Companion multi-TV: a TV atual continua na tela enquanto o codigo novo e confirmado", async () => {
+  const a = { tvId: "sala", celId: "um", celSegredo: "segredo-sala", nomeTv: "Sala", nomeCel: "Pixel" };
+  const ctx = contextoComStorage(new Map([["nuvio_companion_v1", JSON.stringify(a)]]), new Map());
+  const e = (s) => vm.runInContext(s, ctx);
+  e("retomarTv = () => {}; conectarWs = () => {}; agendarPollPendente = () => {}");
+  let responder;
+  ctx.postApi = () => new Promise((ok) => { responder = ok; });
+  e('st.codigoForm = "123 456"');
+  const pedido = e("resgatarCodigo(true)");
+  assert.equal(e("st.pareando"), true);
+  assert.equal(e("st.cred && st.cred.tvId"), "sala", "a TV atual segue ativa durante o pedido");
+  assert.equal(e("st.codigoForm"), "123 456", "o codigo digitado nao e apagado");
+  responder({ ok: false, status: 404, dados: {} });
+  await pedido;
+  assert.equal(e("st.cred.tvId"), "sala");
+  assert.equal(e("st.pareando"), false);
+  assert.notEqual(e("st.erroParear"), "");
+});
+
+test("Companion multi-TV: parear de novo uma TV removida reativa o vinculo", async () => {
+  const a = { tvId: "sala", celId: "um", celSegredo: "segredo-antigo", nomeTv: "Sala", nomeCel: "Pixel" };
+  const novo = { tvId: "sala", celId: "dois", celSegredo: "segredo-novo", nomeTv: "Sala", nomeCel: "Pixel", perfilDono: 1, expira: 1234 };
+  const local = new Map([["nuvio_companion_v1", JSON.stringify(a)]]);
+  const ctx = contextoComStorage(local, new Map());
+  const e = (s) => vm.runInContext(s, ctx);
+  e("retomarTv = () => {}; conectarWs = () => {}; agendarPollPendente = () => {}");
+  e('removerVinculoLocal("sala"); st.cred = null; st.snap = null');
+  assert.equal(JSON.parse(local.get("nuvio_companion_v2")).removidos.sala.celId, "um");
+  ctx.postApi = async () => ({ ok: true, status: 200, dados: { ...novo, estado: "pendente", ws: "", bilhete: "b", vapidPublica: "" } });
+  e('st.codigoForm = "123 456"');
+  await e("resgatarCodigo()");
+  assert.equal(e("st.cred.celId"), "dois");
+  const v2 = JSON.parse(local.get("nuvio_companion_v2"));
+  assert.equal(v2.vinculos.sala.celId, "dois", "o pareamento explicito limpa o tombstone");
+  assert.equal(v2.removidos.sala, undefined);
+  assert.equal(e("tvAtiva"), "sala");
+});
+
+test("Companion multi-TV: parear de novo uma TV salva mas inativa revoga so o celular antigo dela", async () => {
+  const a = { tvId: "sala", celId: "um", celSegredo: "segredo-sala", nomeTv: "Sala", nomeCel: "Pixel" };
+  const b = { tvId: "quarto", celId: "dois", celSegredo: "segredo-quarto", nomeTv: "Quarto", nomeCel: "Pixel" };
+  const novo = { tvId: "quarto", celId: "tres", celSegredo: "segredo-novo", nomeTv: "Quarto", perfilDono: 1, expira: 1234 };
+  const local = new Map([["nuvio_companion_v1", JSON.stringify(a)]]);
+  const ctx = contextoComStorage(local, new Map());
+  const e = (s) => vm.runInContext(s, ctx);
+  const chamadas = [];
+  e("retomarTv = () => {}; conectarWs = () => {}; agendarPollPendente = () => {}");
+  e("gravarVinculo(" + JSON.stringify(b) + ", { reativar: true })");
+  ctx.postApi = async (rota, corpo) => {
+    chamadas.push({ rota, corpo: { ...corpo } });
+    const estado = rota === "/v1/companion/parear/resgatar" ? "pendente" : "ativo";
+    return { ok: true, status: 200, dados: { ...novo, estado, ws: "", bilhete: "b", vapidPublica: "" } };
+  };
+  const revogados = () => chamadas.filter((x) => x.rota === "/v1/companion/celular/desconectar").map((x) => x.corpo);
+  assert.equal(e("tvAtiva"), "sala");
+  e('st.codigoForm = "123 456"');
+  await e("resgatarCodigo(true)");
+  assert.deepEqual(revogados(), [], "nada e revogado antes da aprovacao na TV");
+  assert.equal(await e("renovarSessao(true)"), true);
+  assert.deepEqual(revogados(), [{ tvId: "quarto", celId: "dois", celSegredo: "segredo-quarto" }]);
+  const v2 = JSON.parse(local.get("nuvio_companion_v2"));
+  assert.equal(v2.vinculos.quarto.celId, "tres");
+  assert.equal(v2.vinculos.sala.celId, "um");
+});
+
+test("Companion multi-TV: vinculo pela conta normaliza o codigo digitado", async () => {
+  const a = { tvId: "sala", celId: "um", celSegredo: "segredo-sala", nomeTv: "Sala", nomeCel: "Pixel" };
+  const ctx = contextoComStorage(new Map([["nuvio_companion_v1", JSON.stringify(a)]]), new Map());
+  const e = (s) => vm.runInContext(s, ctx);
+  e("retomarTv = () => {}");
+  let enviado = "";
+  ctx.postApi = async (_, corpo) => { enviado = corpo.codigo; return { ok: false, status: 404, dados: {} }; };
+  await e('vincularTvConta("' + "c".repeat(32) + '", "123 456")');
+  assert.equal(enviado, "123456");
+});
+
+test("Companion multi-TV: passagem do iPhone acompanha inclusao e remocao de TVs", () => {
+  const a = { tvId: "a".repeat(32), celId: "b".repeat(32), celSegredo: "segredo-a", nomeTv: "Sala", nomeCel: "iPhone" };
+  const b = { tvId: "c".repeat(32), celId: "d".repeat(32), celSegredo: "segredo-b", nomeTv: "Quarto", nomeCel: "iPhone" };
+  const local = new Map([["nuvio_companion_v1", JSON.stringify(a)]]);
+  const ctx = contextoComStorage(local, new Map(), "iPhone");
+  const e = (s) => vm.runInContext(s, ctx);
+  const corpos = [];
+  ctx.fetch = async (rota, init) => {
+    corpos.push({ rota, corpo: JSON.parse(init.body) });
+    return { ok: true, json: async () => ({}) };
+  };
+  e("gravarVinculo(" + JSON.stringify(b) + ", { reativar: true })");
+  assert.equal(corpos.at(-1).rota, "/c/passagem");
+  assert.deepEqual(corpos.at(-1).corpo.credenciais.map((c) => c.tvId).sort(), [a.tvId, b.tvId].sort());
+  e('removerVinculoLocal("' + b.tvId + '")');
+  assert.deepEqual(corpos.at(-1).corpo.credenciais.map((c) => c.tvId), [a.tvId]);
+});
+
+test("Companion multi-TV: cache de push legado nao vira lista vazia", async () => {
+  const a = { tvId: "a".repeat(32), celId: "b".repeat(32), celSegredo: "segredo-a", nomeTv: "Sala" };
+  const b = { tvId: "c".repeat(32), celId: "d".repeat(32), celSegredo: "segredo-b", nomeTv: "Quarto" };
+  const local = new Map([["nuvio_companion_v1", JSON.stringify(a)]]);
+  const ctx = contextoComStorage(local, new Map());
+  const e = (s) => vm.runInContext(s, ctx);
+  const guardado = new Map();
+  ctx.caches = {
+    open: async () => ({
+      match: async (k) => guardado.has(k) ? new Response(guardado.get(k)) : undefined,
+      put: async (k, r) => { guardado.set(k, await r.text()); },
+      delete: async (k) => guardado.delete(k),
+    }),
+  };
+  e("gravarVinculo(" + JSON.stringify(b) + ", { reativar: true })");
+  await e("atualizarCachePush()");
+  const dados = JSON.parse(guardado.get("/c/pref/cred"));
+  assert.deepEqual(dados.push.slice().sort(), [a.tvId, b.tvId].sort(), "sem lista antiga, todas as TVs continuam elegiveis");
+  assert.equal(dados.credenciais.length, 2);
+});
+
+test("Passagem: leva todas as TVs ao app instalado e preserva o formato antigo", async () => {
+  const env = { SALA_SEGREDO: "s".repeat(40) };
+  const pede = (rota, corpo, h = {}, agora = 1000) => respostaPassagem(new Request("https://juntos.test" + rota, {
+    method: "POST", body: JSON.stringify(corpo), headers: { origin: "https://juntos.test", ...h } }), new URL("https://juntos.test" + rota), env, agora);
+  const a = { tvId: "a".repeat(32), celId: "b".repeat(32), celSegredo: "segredo-a", nomeTv: "Sala", nomeCel: "iPhone" };
+  const b = { tvId: "c".repeat(32), celId: "d".repeat(32), celSegredo: "segredo-b", nomeTv: "Quarto", nomeCel: "iPhone" };
+  const res = await pede("/c/passagem", { credenciais: [a, b], ativa: b.tvId });
+  const cookies = res.headers.getSetCookie();
+  const par = cookies.map((c) => c.split(";")[0]).join("; ");
+  const abriu = await pede("/c/passagem/abrir", {}, { cookie: par });
+  const corpo = await abriu.json();
+  assert.deepEqual(corpo.credenciais, [a, b]);
+  assert.deepEqual(corpo.cred, b);
+  assert.equal(corpo.ativa, b.tvId);
+
+  const muitas = Array.from({ length: 20 }, (_, i) => ({
+    tvId: i.toString(16).padStart(32, "0"), celId: (i + 32).toString(16).padStart(32, "0"),
+    celSegredo: "segredo-" + i + "-" + "x".repeat(180), nomeTv: "TV " + i, nomeCel: "iPhone",
+  }));
+  const grande = await pede("/c/passagem", { credenciais: muitas, ativa: muitas[19].tvId });
+  const partes = grande.headers.getSetCookie();
+  assert.ok(partes.length > 1, "credenciais grandes sao divididas em cookies menores");
+  const todas = await (await pede("/c/passagem/abrir", {}, {
+    cookie: partes.map((c) => c.split(";")[0]).join("; "),
+  })).json();
+  assert.equal(todas.credenciais.length, 20);
+  assert.equal(todas.cred.tvId, muitas[19].tvId);
+
+  // Gravacao menor por cima da maior: o navegador nao pode guardar as fatias antigas.
+  const jarra = new Map();
+  const guardar = (r) => {
+    for (const linha of r.headers.getSetCookie()) {
+      const [par, ...atributos] = linha.split("; ");
+      const [nome, valor] = [par.slice(0, par.indexOf("=")), par.slice(par.indexOf("=") + 1)];
+      if (atributos.includes("Max-Age=0")) jarra.delete(nome); else jarra.set(nome, valor);
+    }
+  };
+  guardar(grande);
+  guardar(await pede("/c/passagem", { credenciais: [a], ativa: a.tvId }));
+  assert.deepEqual([...jarra.keys()], ["nv_passagem"]);
+  const curta = await (await pede("/c/passagem/abrir", {}, {
+    cookie: [...jarra].map(([n, v]) => n + "=" + v).join("; "),
+  })).json();
+  assert.deepEqual(curta.credenciais, [a]);
+});
+
+test("sw.js: push multi-TV roteia o clique e reassina apenas os avisos ligados", async () => {
+  const tvA = "a".repeat(32), tvB = "b".repeat(32);
+  const eventos = {};
+  let dados;
+  const ctx = {
+    URL, Response, btoa,
+    self: {
+      location: { origin: "https://juntos.test" },
+      addEventListener: (n, f) => { eventos[n] = f; },
+      registration: { showNotification: (_, o) => { dados = o.data; } },
+    },
+  };
+  vm.runInNewContext(swCompanion(), ctx);
+  let espera;
+  eventos.push({ data: { json: () => ({ motivo: "chamar_busca", url: "/c", tvId: tvB }) }, waitUntil: (p) => { espera = p; } });
+  await espera;
+  assert.equal(dados.tvId, tvB);
+  let aberta = "";
+  ctx.self.clients = { matchAll: async () => [], openWindow: (u) => { aberta = u; } };
+  eventos.notificationclick({ notification: { data: dados, close() {} }, waitUntil: (p) => { espera = p; } });
+  await espera;
+  assert.equal(aberta, "/c?tv=" + tvB);
+
+  const assinaturas = [];
+  const cache = {
+    match: async () => new Response(JSON.stringify({
+      api: "https://api.test", chave: "chave",
+      credenciais: [
+        { tvId: tvA, celId: "c1", celSegredo: "s1" },
+        { tvId: tvB, celId: "c2", celSegredo: "s2" },
+      ],
+      push: [tvA],
+    })),
+  };
+  const ctx2 = {
+    URL, Response, btoa, caches: { open: async () => cache },
+    fetch: async (url, init) => { assinaturas.push({ url, corpo: JSON.parse(init.body) }); return new Response("{}"); },
+    self: { addEventListener: (n, f) => { eventos[n] = f; }, registration: { pushManager: {} } },
+  };
+  vm.runInNewContext(swCompanion(), ctx2);
+  const sub = { endpoint: "https://push.test/1", getKey: () => new Uint8Array([1, 2, 3]) };
+  eventos.pushsubscriptionchange({ newSubscription: sub, waitUntil: (p) => { espera = p; } });
+  await espera;
+  assert.equal(assinaturas.length, 1, "so a TV com avisos ligados e reassinada");
+  assert.equal(assinaturas[0].corpo.tvId, tvA);
+  assert.equal(assinaturas[0].url, "https://api.test/v1/companion/push/assinar");
+  let chaveUsada = "";
+  ctx2.self.registration.pushManager.subscribe = async (opcoes) => { chaveUsada = opcoes.applicationServerKey; return sub; };
+  eventos.pushsubscriptionchange({ waitUntil: (p) => { espera = p; } });
+  await espera;
+  assert.equal(chaveUsada, "chave", "sem newSubscription o SW usa a chave VAPID salva");
+});
+
 test("TvLogica: o chamado espera o celular abrir e a TV sabe quem abriu", () => {
   let t = 1000000;
   const l = new TvLogica({ agora: () => t });
@@ -1388,7 +1734,7 @@ test("companion.js Onda 5: rotas /g/:codigo, zero jargao PT/EN/ES, parse local C
   assert.match(cspG, /connect-src 'self' wss: ws: https:\/\/nuvio-recomendacoes\.henriquef29\.workers\.dev http:\/\/127\.0\.0\.1:8788/);
 
   const htmlG = await rG.text();
-  const match = htmlG.match(/<script>([\s\S]*?)<\/script>/);
+  const match = htmlG.match(/<script nonce="[0-9a-f]{32}">([\s\S]*?)<\/script>/);
   assert.ok(match);
 
   // Zero jargao tecnico na copy visivel (TEXTOS + SW + HTML)
@@ -1516,7 +1862,7 @@ function montarZipTeste(entradas) {
 test("Companion: o relogio da TV nao sobrescreve o arraste e volta ao soltar", async () => {
   const url = new URL("https://juntos.test/c");
   const html = await respostaCompanion(new Request(url), url).text();
-  const ctx = contextoCompanion(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
+  const ctx = contextoCompanion(html.match(/<script nonce="[0-9a-f]{32}">([\s\S]*?)<\/script>/)[1]);
   const elementos = {};
   ctx.document.getElementById = id => elementos[id] ||= ctx.document.createElement();
   vm.runInContext(`
@@ -1550,7 +1896,7 @@ test("/c e /c/novo abrem o mesmo visual e preservam os enderecos dos apps instal
   const novo = await pede("/c/483921").text();
   for (const f of ["inter", "ph", "phf"]) assert.equal(Buffer.from(await pede("/c/f/" + f + ".woff2").arrayBuffer()).toString("latin1", 0, 4), "wOF2");
 
-  const ctx = contextoCompanion(novo.match(/<script>([\s\S]*?)<\/script>/)[1]);
+  const ctx = contextoCompanion(novo.match(/<script nonce="[0-9a-f]{32}">([\s\S]*?)<\/script>/)[1]);
   const app = ctx.document.createElement();
   ctx.document.getElementById = (id) => (id === "app" ? app : null);
   ctx.enviados = [];
@@ -1674,4 +2020,1078 @@ test("Cofre: o servidor repassa o envelope sem ler, so para quem pode", () => {
   l.mensagem(tvCx, { t: "estado", tela: "pin", pinAtivo: 1 });
   assert.equal(enviosPara(manda({ geracao: l.s.geracao }), "tv").length, 0);
   assert.equal(enviosPara(l.mensagem(tvCx, { t: "cofre", celId: "cel-a", k, n, c: cifra }), "cel:cel-a", "cofre").length, 0);
+});
+
+function contextoUiTvs({ conta = true, retomar = false } = {}) {
+  const a = { tvId: "a".repeat(32), celId: "b".repeat(32), celSegredo: "segredo-a", nomeTv: "Sala", nomeCel: "Pixel", perfilNome: "Henrique" };
+  const b = { tvId: "c".repeat(32), celId: "d".repeat(32), celSegredo: "segredo-b", nomeTv: "Quarto", nomeCel: "Pixel", perfilNome: "Ana" };
+  const alvo = { tvId: "e".repeat(32), celId: "f".repeat(32), celSegredo: "segredo-c", nomeTv: "TV do escritório", nomeCel: "Pixel", perfilNome: "Henrique" };
+  const v2 = { v: 2, ativo: a.tvId, ativoEm: 1, vinculos: { [a.tvId]: a, [b.tvId]: b },
+    versoes: { [a.tvId]: 1, [b.tvId]: 1 }, removidos: {}, espelho: a };
+  const local = new Map([["nuvio_companion_v1", JSON.stringify(a)], ["nuvio_companion_v2", JSON.stringify(v2)]]);
+  const ctx = contextoComStorage(local, new Map());
+  const app = ctx.document.createElement();
+  ctx.document.getElementById = (id) => id === "app" ? app : null;
+  const rodar = (s) => vm.runInContext(s, ctx);
+  if (!retomar) rodar("retomarTv = () => {}");
+  rodar("conectarWs = () => {}; agendarPollPendente = () => {}; detectarPush = () => {}");
+  rodar(`st.snap = { status: "ativo", tvOnline: 1, geracao: 1, perfil: 1, perfilNome: "Henrique", nomeTv: "Sala", tela: "home", estado: { tela: "home" } };
+    st.wsStatus = "online"; st.vapidPublica = "v"; st.pushEstado = "ok";
+    st.recursos = ${JSON.stringify(conta ? ["tvs_conta_v1"] : [])};
+    st.tab = "controle"; nSub = "tv"; nFolha = ""; nPag = "";
+    nTvsUi.conta = { chave: st.cred.tvId + "|" + st.cred.celId, carregando: false, erro: "", sub: "", em: Date.now(),
+      lista: [
+        { tvId: "${a.tvId}", nomeTv: "Sala", perfilNome: "Henrique", podeVincular: 0, pareamentoAberto: 0 },
+        { tvId: "${b.tvId}", nomeTv: "Quarto", perfilNome: "Ana", podeVincular: 0, pareamentoAberto: 0 },
+        { tvId: "${alvo.tvId}", nomeTv: "TV do escritório", perfilNome: "Henrique", podeVincular: 1, pareamentoAberto: 1 }
+      ] };
+    render();`);
+  return { ctx, app, rodar, a, b, alvo };
+}
+
+const textoVisivel = (html) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+
+test("Companion UI multi-TV: mostra TVs salvas, conta e acoes sem expor IDs", () => {
+  const { app, rodar, a, b, alvo } = contextoUiTvs();
+  const texto = textoVisivel(app.innerHTML);
+  assert.match(texto, /Minhas TVs/);
+  assert.match(texto, /Sala/);
+  assert.match(texto, /Quarto/);
+  assert.match(texto, /Controlando agora · Perfil Henrique/);
+  assert.match(texto, /Salva neste celular · Perfil Ana/);
+  assert.match(texto, /TV do escritório/);
+  assert.match(texto, /Pronta para conectar · Perfil Henrique/);
+  assert.match(texto, /1 disponível/);
+  assert.match(texto, /Menu · Sala/);
+  assert.ok(texto.indexOf("Sala") < texto.indexOf("Quarto"), "a TV ativa vem primeiro");
+  assert.doesNotMatch(texto, new RegExp(a.tvId));
+  assert.doesNotMatch(texto, new RegExp(b.tvId));
+  assert.match(app.innerHTML, new RegExp('data-n="usarTv" data-v="' + b.tvId + '"'));
+  assert.match(app.innerHTML, new RegExp('data-n="vincularTv" data-v="' + alvo.tvId + '"'));
+  assert.equal(rodar("nTvsContaHtml(false).includes('Na sua conta')"), true);
+  assert.match(app.innerHTML, /<h2/);
+  assert.match(app.innerHTML, /data-n="recarregarTvs"/);
+  assert.match(app.innerHTML, new RegExp('data-n="removerTv" data-v="' + b.tvId + '"'));
+  assert.doesNotMatch(textoVisivel(app.innerHTML), /Conectada/);
+});
+
+test("Companion UI: cabecalho traz a marca, Nuvio Companion e o nome do perfil", () => {
+  const { app, rodar, a } = contextoUiTvs();
+  const topo = app.innerHTML.match(/<header id="topo"[\s\S]*?<\/header>/)[0];
+  assert.match(topo, /id="nMarcaApp"/);
+  assert.match(topo, /<svg/);
+  assert.match(topo, />Nuvio</);
+  assert.match(topo, />Companion</);
+  assert.match(topo, /id="nNome"[^>]*>Henrique</);
+  assert.match(topo, /aria-label="Diário, Henrique"/);
+  assert.doesNotMatch(topo, /id="ilha"|id="estado"/);
+  assert.ok(topo.indexOf('id="nMarcaApp"') < topo.indexOf('id="eu"'), "marca fica a esquerda e avatar com nome a direita");
+  assert.doesNotMatch(topo, new RegExp(a.tvId));
+  assert.equal(rodar('st.snap.perfilNome = ""; st.cred.perfilNome = "Henrique Cred"; render(); /id="nNome"[^>]*>Henrique Cred</.test(document.getElementById("app").innerHTML)'), true);
+  rodar('st.cred.perfilNome = ""; render();');
+  assert.match(app.innerHTML, /id="nNome"[^>]*>Pixel</);
+  rodar('st.snap.perfilNome = "Crianca"; st.snap.status = "restrito"; st.snap.tela = "infantil"; st.snap.estado = { tela: "infantil" }; render();');
+  assert.match(app.innerHTML, /id="nNome"[^>]*>Pixel</);
+  assert.doesNotMatch(app.innerHTML, /id="nNome"[^>]*>Crianca</);
+});
+
+test("Companion UI: estado da conexao fica no cartao da TV ativa, fora do cabecalho", () => {
+  const { app, rodar } = contextoUiTvs();
+  assert.match(app.innerHTML, /id="nTvStatusAtual"[^>]*>Conectado · Controlando agora · Perfil Henrique</);
+  assert.match(app.innerHTML, /id="nTvStatusTag"[^>]*>Ativa</);
+  rodar('st.wsStatus = "offline"; render();');
+  assert.match(app.innerHTML, /id="nTvStatusAtual"[^>]*>Sem conexão/);
+  assert.doesNotMatch(app.innerHTML, /id="nTvStatusAtual"[^>]*>[^<]*Controlando agora/);
+  rodar('st.wsStatus = "online"; st.snap.tvOnline = 0; render();');
+  assert.match(app.innerHTML, /id="nTvStatusAtual"[^>]*>TV desconectada/);
+  rodar('st.snap = { status: "restrito", tvOnline: 1, estado: { tela: "pin" } }; st.wsStatus = "online"; render();');
+  assert.match(app.innerHTML, /id="nTvStatusAtual"[^>]*>Controle pausado/);
+});
+
+test("Companion UI multi-TV: vincular direto da aba abre a folha e voltar retorna para a aba", () => {
+  const { app, rodar, alvo } = contextoUiTvs();
+  rodar(`nPrepararVincularTv("${alvo.tvId}", true)`);
+  assert.equal(rodar("nFolha"), "tvs-add");
+  assert.equal(rodar("nTvsUi.origem"), "aba");
+  assert.match(app.innerHTML, /id="nTvCod"/);
+  rodar("nTvsUi.mostrarCodigo = false; nFuncao('voltarAdicionar')");
+  assert.equal(rodar("nFolha"), "");
+  assert.equal(rodar("nTvsUi.alvo"), null);
+});
+
+test("Companion UI multi-TV: TV ativa nao afirma controle enquanto reconecta", () => {
+  const { app, rodar } = contextoUiTvs();
+  rodar('st.wsStatus = "idle"; st.snap = null; render();');
+  assert.equal(rodar("statusCabecalho().txt"), rodar("T.statusReconectando"));
+  assert.match(textoVisivel(app.innerHTML), /Reconectando/);
+  assert.doesNotMatch(textoVisivel(app.innerHTML), /Controlando agora/);
+});
+
+test("Companion UI multi-TV: remover a unica TV explica que nenhum vinculo fica salvo", () => {
+  const { app, rodar, a, b } = contextoUiTvs();
+  rodar(`removerVinculoLocal("${b.tvId}")`);
+  rodar(`nAbrirRemoverTv("${a.tvId}")`);
+  const texto = textoVisivel(app.innerHTML);
+  assert.match(texto, /única TV salva/);
+  assert.match(texto, /Nenhum vínculo fica salvo/);
+  assert.doesNotMatch(texto, /As outras TVs continuam salvas/);
+});
+
+test("Companion UI multi-TV: TV removida em outra aba fecha a confirmacao sem mirar a ativa", () => {
+  const { app, rodar, b } = contextoUiTvs();
+  rodar(`nAbrirRemoverTv("${b.tvId}")`);
+  rodar(`removerVinculoLocal("${b.tvId}"); render();`);
+  assert.equal(rodar("nFolha"), "");
+  assert.doesNotMatch(app.innerHTML, /id="folha-sair"/);
+});
+
+test("Companion UI multi-TV: sem recurso de conta a area some e QR continua disponivel", () => {
+  const { app, rodar } = contextoUiTvs({ conta: false });
+  assert.doesNotMatch(textoVisivel(app.innerHTML), /Na sua conta/);
+  assert.equal(rodar("nTvsContaHtml(true)"), "");
+  rodar("nAbrirAdicionarTv()");
+  assert.match(app.innerHTML, /id="folha-tvs-add"/);
+  assert.match(app.innerHTML, /data-n="qr"/);
+  assert.match(app.innerHTML, /data-n="qrManual"/);
+  assert.match(textoVisivel(app.innerHTML), /A TV de destino precisa aprovar/);
+});
+
+test("Companion UI multi-TV: vincula pela conta sem revogar e volta para a aba TV", async () => {
+  const { ctx, app, rodar, alvo } = contextoUiTvs();
+  const rotas = [];
+  ctx.postApi = async (rota) => {
+    rotas.push(rota);
+    if (rota === "/v1/companion/celular/tvs") {
+      return { ok: true, status: 200, dados: { tvs: [
+        { tvId: alvo.tvId, nomeTv: alvo.nomeTv, perfilNome: "Henrique", podeVincular: 1, pareamentoAberto: 1 },
+      ] } };
+    }
+    if (rota === "/v1/companion/celular/tvs/vincular") {
+      return { ok: true, status: 200, dados: { tvId: alvo.tvId, celId: "1".repeat(32), celSegredo: "segredo-novo",
+        nomeTv: alvo.nomeTv, perfilNome: "Henrique", perfilDono: 1, expira: 9999999999,
+        estado: "ativo", ws: "", bilhete: "b", vapidPublica: "", recursos: [] } };
+    }
+    return { ok: true, status: 200, dados: {} };
+  };
+  rodar("nAbrirAdicionarTv()");
+  await new Promise(setImmediate);
+  assert.match(app.innerHTML, /id="folha-tvs-add"/);
+  rodar(`nPrepararVincularTv("${alvo.tvId}", true)`);
+  assert.match(app.innerHTML, /id="nTvCod"/);
+  assert.match(app.innerHTML, /data-n="vincularTvCodigo"[^>]*disabled/);
+  rodar('nTvsUi.codigo = "123456"');
+  await rodar("nVincularTvCodigo()");
+  assert.equal(rodar("st.cred.tvId"), alvo.tvId);
+  assert.equal(rodar("nFolha"), "");
+  assert.equal(rodar("nSub"), "tv");
+  assert.equal(rodar("listarTvsLocais().length"), 3);
+  assert.ok(rotas.includes("/v1/companion/celular/tvs/vincular"));
+  assert.equal(rotas.includes("/v1/companion/celular/desconectar"), false, "vincular nao revoga as outras TVs");
+});
+
+test("Companion UI multi-TV: codigo recusado preserva a TV ativa e a lista da conta", async () => {
+  const { ctx, app, rodar, a, alvo } = contextoUiTvs();
+  ctx.postApi = async (rota) => {
+    if (rota === "/v1/companion/celular/tvs") {
+      return { ok: true, status: 200, dados: { tvs: [
+        { tvId: alvo.tvId, nomeTv: alvo.nomeTv, perfilNome: "Henrique", podeVincular: 1, pareamentoAberto: 1 },
+      ] } };
+    }
+    return { ok: false, status: 404, dados: null };
+  };
+  rodar("nAbrirAdicionarTv()");
+  await new Promise(setImmediate);
+  rodar(`nPrepararVincularTv("${alvo.tvId}", true); nTvsUi.codigo = "000000"`);
+  await rodar("nVincularTvCodigo()");
+  assert.equal(rodar("st.cred.tvId"), a.tvId);
+  assert.equal(rodar("nTvsUi.alvo.tvId"), alvo.tvId);
+  assert.equal(rodar("nTvsUi.erro"), rodar("N.codigoInvalido"));
+  assert.equal(rodar("nFolha"), "tvs-add");
+  assert.equal(rodar("nSub"), "tv");
+  assert.equal(rodar("nTvsUi.conta.lista.length"), 1);
+  assert.equal(rodar("nTvsUi.conta.lista[0].tvId"), alvo.tvId);
+  assert.match(textoVisivel(app.innerHTML), /Código não encontrado ou vencido/);
+  assert.equal(rodar("listarTvsLocais().length"), 2);
+});
+
+test("Companion UI multi-TV: cancelar vinculacao volta para a TV anterior e ignora a resposta", async () => {
+  const { ctx, app, rodar, a, alvo } = contextoUiTvs();
+  let responder;
+  ctx.postApi = async (rota) => {
+    if (rota === "/v1/companion/celular/tvs/vincular") return new Promise((ok) => { responder = ok; });
+    return { ok: true, status: 200, dados: { tvs: [] } };
+  };
+  rodar(`nPrepararVincularTv("${alvo.tvId}", true); nTvsUi.codigo = "123456"`);
+  const pedido = rodar("nVincularTvCodigo()");
+  assert.equal(rodar("nTvsUi.ocupado"), "vincular");
+  assert.match(app.innerHTML, /data-n="cancelarVincular"/);
+  rodar("nCancelarVincularTv()");
+  assert.equal(rodar("st.cred.tvId"), a.tvId);
+  assert.equal(rodar("nTvsUi.ocupado"), "");
+  assert.equal(rodar("nFolha"), "");
+  responder({ ok: false, status: 0, dados: null });
+  await pedido;
+  assert.equal(rodar("st.cred.tvId"), a.tvId);
+  assert.equal(rodar("nTvsUi.alvo"), null);
+});
+
+test("Companion UI multi-TV: erro de rede na conta nao deixa carregamento preso", async () => {
+  const { ctx, app, rodar } = contextoUiTvs();
+  ctx.postApi = async () => { throw new Error("offline"); };
+  rodar('nTvsUi.conta = { chave: "", lista: null, carregando: false, erro: "", sub: "", em: 0 }; nCarregaTvsConta(true)');
+  await new Promise(setImmediate);
+  assert.equal(rodar("nTvsUi.conta.carregando"), false);
+  assert.equal(rodar("nTvsUi.conta.erro"), rodar("N.contaErro"));
+  assert.match(textoVisivel(app.innerHTML), /Não foi possível carregar as TVs da conta/);
+  assert.match(app.innerHTML, /data-n="recarregarTvs"/);
+});
+
+test("Companion UI multi-TV: limite de tentativas da conta usa a mensagem especifica", async () => {
+  const { ctx, rodar } = contextoUiTvs();
+  ctx.postApi = async () => ({ ok: false, status: 429, dados: null });
+  rodar('nTvsUi.conta = { chave: "", lista: null, carregando: false, erro: "", sub: "", em: 0 }; nCarregaTvsConta(true)');
+  await new Promise(setImmediate);
+  assert.equal(rodar("nTvsUi.conta.erro"), rodar("T.muitasTentativas"));
+});
+
+test("Companion UI multi-TV: trocar de TV mantem a aba e descarta a conta anterior", () => {
+  const { app, rodar, b } = contextoUiTvs();
+  rodar(`nUsarTv("${b.tvId}")`);
+  assert.equal(rodar("st.cred.tvId"), b.tvId);
+  assert.equal(rodar("nSub"), "tv");
+  assert.equal(rodar("st.tab"), "controle");
+  assert.equal(rodar("nTvsUi.conta.lista"), null);
+  assert.equal(rodar("nTvsUi.conta.chave"), "");
+  assert.match(textoVisivel(app.innerHTML), /Quarto/);
+});
+
+test("Companion UI multi-TV: remove somente a TV escolhida", () => {
+  const { ctx, app, rodar, a, b } = contextoUiTvs();
+  ctx.postApi = async () => ({ ok: true, status: 200, dados: {} });
+  rodar(`nAbrirRemoverTv("${b.tvId}")`);
+  assert.match(textoVisivel(app.innerHTML), /Remover Quarto\?/);
+  rodar("nConfirmarRemoverTv()");
+  assert.equal(rodar("st.cred.tvId"), a.tvId);
+  assert.deepEqual(Array.from(rodar("listarTvsLocais().map((x) => x.tvId)")), [a.tvId]);
+  assert.match(textoVisivel(app.innerHTML), /Sala/);
+});
+
+test("Companion UI multi-TV: remover a ativa cai para a outra e permanece na aba TV", () => {
+  const { ctx, rodar, a, b } = contextoUiTvs();
+  ctx.postApi = async () => ({ ok: true, status: 200, dados: {} });
+  rodar(`nAbrirRemoverTv("${a.tvId}")`);
+  rodar("nConfirmarRemoverTv()");
+  assert.equal(rodar("st.cred.tvId"), b.tvId);
+  assert.equal(rodar("nSub"), "tv");
+  assert.equal(rodar("st.tab"), "controle");
+  assert.deepEqual(Array.from(rodar("listarTvsLocais().map((x) => x.tvId)")), [b.tvId]);
+});
+
+test("Companion UI multi-TV: fluxo antigo de troca de codigo usa a nova confirmacao", () => {
+  const { rodar, a } = contextoUiTvs();
+  const html = rodar('st.codigoUrl = "123456"; nTrocar().html');
+  assert.match(html, new RegExp('data-n="removerTv" data-v="' + a.tvId + '"'));
+  assert.doesNotMatch(html, /data-n="folha" data-v="sair"/);
+});
+
+// Sessao renovada pelo caminho real (retomarTv -> renovarSessao), sem rede.
+const sessaoFalsa = { ok: true, status: 200, dados: { bilhete: "b", estado: "ativo", perfilDono: 1, expira: 9999999999,
+  perfilNome: "Henrique", recursos: ["tvs_conta_v1"] } };
+const primeiroEstado = (perfil = 1, status = "ativo") => "tratarMensagemWs(" + JSON.stringify({ t: "estado", status, tvOnline: 1,
+  geracao: 7, perfil, perfilNome: "Henrique", tela: "home", estado: { tela: "home" } }) + ")";
+
+function uiComSessao() {
+  const ui = contextoUiTvs({ retomar: true });
+  ui.ctx.postApi = async (rota) => rota === "/v1/companion/celular/sessao" ? sessaoFalsa
+    : rota === "/v1/companion/celular/tvs/vincular" ? { ok: false, status: 404, dados: null }
+    : { ok: true, status: 200, dados: { tvs: [] } };
+  return ui;
+}
+
+async function confereCentralMantida(rodar, status = "ativo") {
+  await new Promise(setImmediate);
+  rodar('st.wsStatus = "online"');
+  const antes = rodar("JSON.stringify([st.tab, nSub, nFolha, nTvsUi.erro])");
+  rodar(primeiroEstado(1, status));
+  assert.equal(rodar("JSON.stringify([st.tab, nSub, nFolha, nTvsUi.erro])"), antes, "o primeiro estado nao apaga a central");
+  assert.equal(rodar("nSub"), "tv");
+}
+
+test("Companion UI multi-TV: primeiro estado apos trocar de TV mantem a central, e troca de perfil ainda limpa", async () => {
+  const { rodar, b } = uiComSessao();
+  rodar(`nUsarTv("${b.tvId}"); nAbrirAdicionarTv()`);
+  await confereCentralMantida(rodar);
+  assert.equal(rodar("nFolha"), "tvs-add");
+  rodar('st.resenha.imdbAtivo = "tt1234567"');
+  rodar(primeiroEstado(2));
+  assert.equal(rodar("nFolha"), "", "perfil novo fecha a folha");
+  assert.equal(rodar("nSub"), "agora");
+  assert.equal(rodar("st.resenha.imdbAtivo"), "", "perfil novo apaga os dados do anterior");
+});
+
+test("Companion UI multi-TV: primeiro estado apos remover a TV ativa mantem a central", async () => {
+  const { rodar, a } = uiComSessao();
+  rodar(`nAbrirRemoverTv("${a.tvId}"); nConfirmarRemoverTv()`);
+  await confereCentralMantida(rodar);
+});
+
+test("Companion UI multi-TV: TV de destino na escolha de perfil ou com perfil em uso mantem a central", async () => {
+  for (const status of ["restrito", "pausado_perfil"]) {
+    const { rodar, a, b } = uiComSessao();
+    rodar(`nUsarTv("${b.tvId}"); nAbrirAdicionarTv()`);
+    await confereCentralMantida(rodar, status);
+    assert.equal(rodar("nFolha"), "tvs-add");
+    rodar(`nFecha(); nAbrirRemoverTv("${b.tvId}"); nConfirmarRemoverTv()`);
+    assert.equal(rodar("st.cred.tvId"), a.tvId);
+    await confereCentralMantida(rodar, status);
+  }
+});
+
+test("Companion UI multi-TV: diario aberto antes do primeiro estado nao passa para outro perfil nem para a tela restrita", async () => {
+  for (const [perfil, status, fica] of [[1, "ativo", "tt7"], [2, "ativo", ""], [1, "restrito", ""], [1, "pausado_perfil", ""]]) {
+    const { rodar, b } = uiComSessao();
+    rodar(`nUsarTv("${b.tvId}")`);
+    await new Promise(setImmediate);
+    rodar('st.wsStatus = "online"; st.resenha.imdbAtivo = "tt7"');
+    rodar(primeiroEstado(perfil, status));
+    assert.equal(rodar("st.resenha.imdbAtivo"), fica, perfil + " " + status);
+  }
+});
+
+test("Companion UI multi-TV: chamado escondido pela tela restrita nao prende a folha aberta", async () => {
+  const { rodar } = uiComSessao();
+  rodar('st.chamado = { motivo: "chamar_resenha" }; st.snap = { status: "restrito" }; nFolha = "sair"; nFecha()');
+  assert.equal(rodar("nFolha"), "");
+});
+
+test("Companion UI multi-TV: primeiro estado apos cancelar ou falhar o vinculo mantem a central", async () => {
+  for (const cancelar of [true, false]) {
+    const { rodar, alvo } = uiComSessao();
+    rodar(`nPrepararVincularTv("${alvo.tvId}", true); nTvsUi.codigo = "123456"`);
+    const pedido = rodar("nVincularTvCodigo()");
+    if (cancelar) rodar("nCancelarVincularTv()");
+    await pedido;
+    await confereCentralMantida(rodar);
+    if (!cancelar) assert.equal(rodar("nTvsUi.erro"), rodar("N.codigoInvalido"));
+  }
+});
+
+test("Companion UI multi-TV: puxar a folha para baixo pelo toque fecha, rolar para cima continua do navegador", () => {
+  const ctx = contextoCompanion("");
+  const ouvintes = {};
+  ctx.document.addEventListener = (tipo, fn) => { (ouvintes[tipo] ||= []).push(fn); };
+  vm.runInContext(paginaCompanion().match(/<script>([\s\S]*?)<\/script>/)[1], ctx);
+  const folha = { scrollTop: 0, style: {}, setPointerCapture() {}, animate() {} };
+  const alvo = { closest: (s) => s === ".folha" ? folha : null };
+  const emite = (tipo, ev) => ouvintes[tipo].forEach((fn) => fn(ev));
+  const arrasta = (y) => {
+    let barrado = false;
+    emite("touchmove", { cancelable: true, touches: [{ clientY: y }], preventDefault: () => { barrado = true; } });
+    return barrado;
+  };
+  assert.equal(arrasta(300), false, "sem folha na mao o toque e' do navegador");
+  vm.runInContext('nFolha = "qr"', ctx);
+  emite("pointerdown", { pointerId: 1, button: 0, clientX: 10, clientY: 200, timeStamp: 0, target: alvo });
+  assert.equal(arrasta(180), false, "para cima rola o conteudo");
+  assert.equal(arrasta(320), true);
+  emite("pointermove", { pointerId: 1, clientX: 10, clientY: 320 });
+  emite("pointerup", { type: "pointerup", pointerId: 1, clientX: 10, clientY: 320, target: alvo });
+  assert.equal(vm.runInContext("nFolha", ctx), "");
+});
+
+test("Companion UI multi-TV: no tema claro as seis caixas aparecem sobre a folha branca", () => {
+  const css = paginaCompanion();
+  assert.match(css, /\[data-tema=claro\] \.folha \.digs span\{background:#0B0C0E14\}/);
+});
+
+test("Companion UI multi-TV: resposta atrasada da tentativa cancelada nao solta a nova", async () => {
+  const { ctx, rodar, a, alvo } = contextoUiTvs();
+  const respostas = [];
+  ctx.postApi = async () => new Promise((ok) => respostas.push(ok));
+  const lista = rodar("JSON.stringify(nTvsUi.conta)");
+  const tentar = () => {
+    rodar(`nTvsUi.conta = ${lista}; st.recursos = ["tvs_conta_v1"]; nPrepararVincularTv("${alvo.tvId}", true); nTvsUi.codigo = "123456"`);
+    return rodar("nVincularTvCodigo()");
+  };
+  const primeira = tentar();
+  rodar("nCancelarVincularTv()");
+  tentar();
+  assert.equal(respostas.length, 2);
+  respostas[0]({ ok: false, status: 0, dados: null });
+  await primeira;
+  assert.equal(rodar("nTvsUi.ocupado"), "vincular");
+  assert.equal(rodar("nTvsUi.alvo.tvId"), alvo.tvId);
+  rodar("nCancelarVincularTv()");
+  assert.equal(rodar("st.cred.tvId"), a.tvId);
+});
+
+test("Companion UI multi-TV: revogacao remota so anuncia o controle depois de renovar a outra TV", async () => {
+  const { ctx, rodar } = contextoUiTvs({ retomar: true });
+  let responder;
+  ctx.postApi = async () => new Promise((ok) => { responder = ok; });
+  ctx.ditos = [];
+  rodar("dizer = (t) => ditos.push(t); desconectarLocal(T.revogado)");
+  assert.ok(ctx.ditos.some((t) => t.includes("Sala")), "avisa qual TV saiu");
+  assert.ok(!ctx.ditos.some((t) => t.includes("Controle conectado")));
+  responder(sessaoFalsa);
+  await new Promise(setImmediate);
+  assert.match(ctx.ditos.at(-1), /Sala.*Controle conectado · Quarto/);
+});
+
+test("Companion UI: Liquid Glass fica restrito ao menu de abas e ao menu lateral do Duo", () => {
+  const pagina = paginaCompanion();
+  assert.match(pagina, /#abas\{isolation:isolate;background:linear-gradient/);
+  assert.match(pagina, /:is\(\[data-duo=fechado\],\[data-duo=aberto\]\) #abas\{[^}]*width:52px/);
+  assert.match(pagina, /:is\(\[data-duo=fechado\],\[data-duo=aberto\]\) #abas button\{[^}]*font-size:0/);
+  assert.match(pagina, /prefers-reduced-transparency:reduce\)\{\s*#abas\{background:var\(--barra\)/);
+  assert.match(pagina, /\[data-duo=mesa\] #esq:has\(>\.padrao:empty\)\+#palco\{grid-column:1\/-1\}/);
+  assert.doesNotMatch(pagina, /clamp\(40px,13dvh,48px\)/);
+  assert.match(pagina, /aria-label="' \+ esc\(N\[a\[0\]\]\)/);
+  assert.doesNotMatch(pagina, /N_VIDRO|nVidroPonto|nToque|folhaVidro/);
+  assert.doesNotMatch(pagina, /:is\(#abas,\.folha/);
+  assert.doesNotMatch(pagina, /\.folha\{[^}]*backdrop-filter/);
+});
+
+// Conta Nuvio. O login real nunca roda na bancada. Todos os retornos de
+// autorizacao e os dois aparelhos pertencem a este teste.
+const publicaTeste = "sb_publishable_" + "x".repeat(36);
+const authTeste = "https://api.nuvio.tv";
+const recTeste = "https://social.test";
+function sessaoTeste(sub = "pessoa-a", tempo = 3600, seq = 1) {
+  const payload = { sub, exp: Math.floor(Date.now() / 1000) + tempo, is_anonymous: false };
+  return { access_token: "cab." + Buffer.from(JSON.stringify(payload)).toString("base64url") + ".t" + seq,
+    refresh_token: "renovacao-teste-" + seq, user: { id: sub } };
+}
+
+async function bancadaConta(opcoes = {}) {
+  const u = new URL("https://juntos.test/c" + (opcoes.busca || ""));
+  const pagina = respostaCompanion(new Request(u), u, { REC_URL: recTeste, NUVIO_LOGIN_PUBLIC_KEY: publicaTeste });
+  const html = await pagina.text();
+  const ctx = contextoCompanion("");
+  const local = opcoes.local || new Map(), banco = opcoes.banco || {}, pedidos = [], eventos = {}, cores = {};
+  ctx.document.documentElement.style = {
+    setProperty: (k, v) => { cores[k] = v; }, removeProperty: k => { delete cores[k]; },
+  };
+  const app = ctx.document.createElement();
+  ctx.document.getElementById = id => id === "app" ? app : null;
+  ctx.document.addEventListener = (tipo, fn) => { eventos[tipo] = fn; };
+  ctx.localStorage = { getItem: k => local.get(k) ?? null, setItem: (k, v) => local.set(k, v), removeItem: k => local.delete(k) };
+  Object.assign(ctx, { crypto, TextEncoder, atob, btoa, AbortController, banco });
+  const codigo = "a".repeat(32), url = "https://nuvio.tv/tv-login?code=" + codigo;
+  const sessao = opcoes.sessao || sessaoTeste();
+  const tv = { tvId: TV_ID, nomeTv: "TV Sala", perfilNome: "Ana", podeVincular: 1, pareamentoAberto: 1 };
+  const padrao = {
+    "/auth/v1/signup": { access_token: "anonimo-temporario" },
+    "/rest/v1/rpc/start_tv_login_session": [{ code: codigo, web_url: url, expires_in_seconds: 300, poll_interval_seconds: 3 }],
+    "/rest/v1/rpc/poll_tv_login_session": [{ status: "approved" }],
+    "/functions/v1/tv-logins-exchange": { session: sessao },
+    "/rest/v1/rpc/sync_pull_profiles": [{ profile_index: 1, name: "Ana", is_primary: true, pin_hash: "nao-copiar" }],
+    "/rest/v1/rpc/sync_pull_profile_settings_blob": [],
+    "/rest/v1/rpc/sync_pull_profile_locks": [{ profile_id: 1, pin_enabled: false }],
+    "/v1/companion/conta/tvs": { ok: 1, tvs: [tv] },
+    "/v1/companion/conta/tvs/vincular": { ok: 1, tvId: TV_ID, nomeTv: "TV Sala", celId: "c".repeat(32), celSegredo: "somente-tv", estado: "pendente", bilhete: "bilhete-tv" },
+    "/auth/v1/logout?scope=local": {},
+  };
+  ctx.fetch = async (destino, init) => {
+    const u = new URL(destino), rota = u.pathname + u.search;
+    const p = { origem: u.origin, rota, corpo: JSON.parse(init.body || "{}"), headers: init.headers, init };
+    pedidos.push(p);
+    const r = opcoes.responder ? await opcoes.responder(p, padrao) : undefined;
+    if (r instanceof Response) return r;
+    return Response.json(r ?? padrao[rota] ?? {}, { status: r !== undefined || padrao[rota] !== undefined ? 200 : 404 });
+  };
+  const run = js => vm.runInContext(js, ctx);
+  const fonte = html.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1];
+  run(fonte.replace("(async function iniciar()", `
+    nBancoConta = async function(valor) {
+      if (valor !== undefined) banco.dado = valor && JSON.parse(JSON.stringify(valor));
+      return banco.dado && JSON.parse(JSON.stringify(banco.dado));
+    };
+    conectarWs = () => {}; agendarPollPendente = () => {}; detectarPush = () => {};
+    window.nuvioQr = () => "<svg></svg>";
+    (async function iniciar()`));
+  const drenar = () => new Promise(ok => setImmediate(ok));
+  await drenar();
+  return { run, ctx, app, local, banco, pedidos, eventos, codigo, url, sessao, tv, drenar, pagina, cores };
+}
+
+test("Conta Nuvio: inicia na pagina oficial, conecta antes da primeira TV, sincroniza e pede aprovacao", async () => {
+  const { run, app, pedidos, banco, local, url, codigo, sessao, drenar } = await bancadaConta();
+  assert.match(textoVisivel(app.innerHTML), /Entrar com Nuvio/);
+  assert.equal(pedidos.length, 0);
+  await run("nEntrarConta()");
+  assert.ok(app.innerHTML.includes('href="' + url + '"'));
+  assert.match(app.innerHTML, /rel="noopener noreferrer"/);
+  assert.doesNotMatch(app.innerHTML, /anonimo-temporario|type="password"/);
+  const inicio = pedidos[1].corpo;
+  assert.equal(inicio.p_redirect_base_url, "https://nuvio.tv/tv-login");
+  assert.match(inicio.p_device_nonce, /^[0-9a-f-]{36}$/);
+  assert.equal(run("nLogin.intervalo"), 3000);
+  await run("nConsultarLogin(nLogin)");
+  await drenar();
+  assert.deepEqual(pedidos[2].corpo, { p_device_nonce: inicio.p_device_nonce, p_code: codigo });
+  assert.deepEqual(pedidos[3].corpo, { code: codigo, device_nonce: inicio.p_device_nonce });
+  assert.ok(pedidos.some(p => p.rota === "/rest/v1/rpc/sync_pull_profiles"));
+  assert.match(textoVisivel(app.innerHTML), /TV Sala/);
+  assert.doesNotMatch(app.innerHTML, /renovacao-teste|cab\.|nao-copiar|anonimo-temporario/);
+  assert.equal(run("st.cred"), null);
+  assert.ok(banco.dado);
+  assert.doesNotMatch(JSON.stringify(banco), /nao-copiar|anonimo-temporario|tv-login/);
+  run('nPrepararVincularTv("' + TV_ID + '", true); nTvsUi.codigo = "123456"');
+  await run("nVincularTvCodigo()");
+  const vinc = pedidos.find(p => p.rota.endsWith("/vincular"));
+  assert.equal(vinc.corpo.alvoTvId, TV_ID);
+  assert.equal(vinc.corpo.codigo, "123456");
+  assert.equal(run("st.snap.status"), "pendente");
+  for (const p of pedidos) {
+    assert.equal(p.init.redirect, "error");
+    assert.equal(p.init.cache, "no-store");
+    if (p.origem === recTeste) {
+      assert.equal(p.headers.authorization, "Bearer " + sessao.access_token);
+      assert.equal(p.headers["x-nuvio-auth"], "nuvio");
+      assert.equal(p.headers.apikey, undefined);
+      assert.doesNotMatch(JSON.stringify(p.corpo), /celSegredo|celId|refresh_token|access_token|anonimo/);
+    } else {
+      assert.equal(p.origem, authTeste);
+      assert.equal(p.headers.apikey, publicaTeste);
+    }
+  }
+  assert.doesNotMatch(JSON.stringify([...local]), /renovacao-teste|cab\.|anonimo-temporario/);
+  assert.doesNotMatch(swCompanion(), /refresh_token|tv-logins-exchange|renovacao-teste/);
+});
+
+test("Conta Nuvio: rejeita link adulterado, expiracao e aprovacao depois de cancelar", async () => {
+  for (const web_url of ["https://outro.test/tv-login?code=" + "a".repeat(32),
+    "https://nuvio.tv/tv-login?code=" + "b".repeat(32), "https://nuvio.tv/tv-login?code=" + "a".repeat(32) + "&x=1"]) {
+    const { run, app, banco } = await bancadaConta({ responder: p => {
+      if (p.rota.endsWith("start_tv_login_session")) return { code: "a".repeat(32), web_url };
+    }});
+    await run("nEntrarConta()");
+    assert.doesNotMatch(app.innerHTML, /href=.*tv-login/);
+    assert.match(app.innerHTML, /role="alert"/);
+    assert.ok(!banco.dado);
+  }
+  let concluir;
+  const { run, pedidos, banco, drenar } = await bancadaConta({ responder: p => {
+    if (p.rota.endsWith("tv-logins-exchange")) return new Promise(ok => { concluir = ok; });
+  }});
+  await run("nEntrarConta();");
+  run("nLogin.expira = Date.now() - 1");
+  await run("nConsultarLogin(nLogin)");
+  assert.equal(pedidos.length, 2);
+  await run("nEntrarConta()");
+  const troca = run("nConsultarLogin(nLogin)");
+  await drenar();
+  run("nFecha()");
+  concluir(sessaoTeste());
+  await troca;
+  assert.equal(run("nConta"), null);
+  assert.ok(!banco.dado);
+});
+
+async function aprovarConta(b) {
+  await b.run("nEntrarConta()");
+  await b.run("nConsultarLogin(nLogin)");
+  await b.drenar();
+}
+
+test("Conta Nuvio: a chave de cliente e opcional e a API local nao recebe a sessao", async () => {
+  const u = new URL("https://juntos.test/c");
+  const falsa = p => "cab." + Buffer.from(JSON.stringify(p)).toString("base64url") + ".assinatura";
+  for (const valor of ["", "sb_secret_" + "x".repeat(25), falsa({ role: "service_role" }),
+    falsa({ role: "authenticated", sub: "abc" }), falsa({ role: "anon", sub: "abc" }), '"><script>alert(1)</script>']) {
+    const r = respostaCompanion(new Request(u), u, { NUVIO_LOGIN_PUBLIC_KEY: valor });
+    assert.match(await r.text(), /const NUVIO_PUBLICA = "";/);
+    assert.ok(!r.headers.get("content-security-policy").includes(authTeste));
+  }
+  const anon = falsa({ role: "anon" });
+  const configurada = respostaCompanion(new Request(u), u, { NUVIO_LOGIN_PUBLIC_KEY: anon });
+  assert.ok(configurada.headers.get("content-security-policy").includes(authTeste));
+  assert.ok((await configurada.text()).includes(anon));
+  const { banco } = await (async () => { const b = await bancadaConta(); await aprovarConta(b); return b; })();
+  const local = await bancadaConta({ banco, busca: "?api=http://127.0.0.1:8788" });
+  await local.run("nEntrarConta()");
+  assert.equal(local.run("nConta"), null);
+  assert.equal(local.pedidos.length, 0);
+  assert.doesNotMatch(textoVisivel(local.app.innerHTML), /Entrar com Nuvio/);
+  assert.match(textoVisivel(local.app.innerHTML), /Conectar à TV/);
+});
+
+test("Conta Nuvio: reabre, atualiza perfis e TVs, renova so uma vez entre abas e sai so do Companion", async () => {
+  const a = await bancadaConta();
+  await aprovarConta(a);
+  let quantas = 0;
+  const banco = a.banco;
+  banco.dado.expira = Date.now() - 1;
+  const renovada = sessaoTeste("pessoa-a", 3600, 2);
+  const b = await bancadaConta({ banco, responder(p) {
+    if (p.rota.includes("grant_type=refresh_token")) {
+      quantas++;
+      assert.equal(p.origem, authTeste);
+      assert.deepEqual(p.corpo, { refresh_token: a.sessao.refresh_token });
+      return renovada;
+    }
+    if (p.rota.endsWith("sync_pull_profiles")) return [{ name: "Bia", profile_index: 1 }, { name: "Lucas", id: 2 }];
+    if (p.rota.endsWith("/conta/tvs")) {
+      assert.equal(p.headers.authorization, "Bearer " + renovada.access_token);
+      return { tvs: [{ ...a.tv, nomeTv: "Sala atualizada", perfilNome: "Bia" }] };
+    }
+  }});
+  assert.equal(quantas, 1);
+  assert.equal(banco.dado.renovar, renovada.refresh_token);
+  assert.match(textoVisivel(b.app.innerHTML), /Sala atualizada/);
+  assert.match(textoVisivel(b.app.innerHTML), /Bia · Lucas/);
+  assert.equal(b.pedidos.some(p => p.rota.includes("signup")), false);
+  await a.run("nRenovarConta(nConta)");
+  assert.equal(a.run("nConta.acesso"), renovada.access_token);
+  assert.equal(a.pedidos.some(p => p.rota.includes("refresh_token")), false);
+  b.run(`st.cred = {tvId: "${TV_ID}", celId: "cel", celSegredo: "pareada", nomeTv: "Sala local"};
+    st.snap = {status:"ativo",geracao:1}; st.recursos=["tvs_conta_v1"]; nSub="tv"; render()`);
+  await b.run("nSairConta()");
+  assert.equal(banco.dado, null);
+  assert.equal(b.run("st.cred.celSegredo"), "pareada");
+  assert.equal(b.run("nConta"), null);
+  assert.equal(b.pedidos.at(-1).rota, "/auth/v1/logout?scope=local");
+  assert.equal(b.pedidos.at(-1).headers.authorization, "Bearer " + renovada.access_token);
+  assert.doesNotMatch(textoVisivel(b.app.innerHTML), /Bia|Lucas|Na sua conta/);
+  assert.match(textoVisivel(b.app.innerHTML), /Entrar com Nuvio/);
+  assert.ok(!b.pedidos.some(p => p.rota.endsWith("/celular/desconectar")));
+  await a.run("nRestaurarConta()");
+  assert.equal(a.run("nConta"), null);
+  assert.doesNotMatch(textoVisivel(a.app.innerHTML), /TV Sala/);
+});
+
+test("Conta Nuvio: tentativa unica apos 401, falha de rede preserva sessao e recusa a encerra", async () => {
+  let modo = "401", renova = 0, inventario = 0;
+  const b = await bancadaConta({ responder(p) {
+    if (p.rota.endsWith("/conta/tvs") && ++inventario === 1) return Response.json({}, {status:401});
+    if (p.rota.includes("grant_type=refresh_token")) {
+      renova++;
+      if (modo === "rede") throw new Error("offline");
+      if (modo === "recusada") return Response.json({}, {status:400});
+      return sessaoTeste("pessoa-a", 3600, 2);
+    }
+  }});
+  await aprovarConta(b);
+  assert.equal(inventario, 2);
+  assert.equal(renova, 1);
+  assert.match(textoVisivel(b.app.innerHTML), /TV Sala/);
+  modo = "rede";
+  await b.run("nConta.expira = 1; nCarregaTvsConta(true)");
+  assert.ok(b.banco.dado);
+  assert.ok(b.run("nConta"));
+  assert.match(textoVisivel(b.app.innerHTML), /Não foi possível carregar/);
+  modo = "recusada";
+  await b.run("nCarregaTvsConta(true)");
+  assert.equal(b.banco.dado, null);
+  assert.equal(b.run("nConta"), null);
+  assert.match(textoVisivel(b.app.innerHTML), /Entrar com Nuvio/);
+});
+
+test("Conta Nuvio: um pedido falho sem TV anterior pode ser corrigido sem sair da conta", async () => {
+  let vezes = 0;
+  const b = await bancadaConta({ responder(p) {
+    if (p.rota.endsWith("/vincular") && ++vezes === 1) return Response.json({}, {status:404});
+  }});
+  await aprovarConta(b);
+  b.run('nPrepararVincularTv("' + TV_ID + '", true); nTvsUi.codigo = "123456"');
+  await b.run("nVincularTvCodigo()");
+  assert.equal(b.run("st.cred"), null);
+  assert.equal(b.run("nFolha"), "tvs-add");
+  assert.match(textoVisivel(b.app.innerHTML), /Código incorreto|Código não encontrado|Código inválido/i);
+  await b.run('nTvsUi.codigo="765432"; nVincularTvCodigo()');
+  assert.equal(vezes, 2);
+  assert.equal(b.run("st.snap.status"), "pendente");
+});
+
+test("Conta Nuvio: perfil temporario, troca de identidade e nome malicioso nao vazam para a interface", async () => {
+  const anon = sessaoTeste();
+  anon.user.is_anonymous = true;
+  const a = await bancadaConta({ sessao: anon });
+  await aprovarConta(a);
+  assert.equal(a.run("nConta"), null);
+  assert.ok(!a.banco.dado);
+  assert.ok(!a.pedidos.some(p => p.origem === recTeste));
+  const b = await bancadaConta({ responder(p) {
+    if (p.rota.endsWith("sync_pull_profiles")) return [{profile_index:1,name:"<script>injetado</script>"}];
+    if (p.rota.includes("grant_type=refresh_token")) return sessaoTeste("pessoa-b", 3600, 2);
+  }});
+  await aprovarConta(b);
+  assert.doesNotMatch(b.app.innerHTML, /<script>/);
+  assert.match(b.app.innerHTML, /&lt;script&gt;/);
+  await b.run("nRenovarConta(nConta)");
+  assert.equal(b.run("nConta"), null);
+  assert.equal(b.banco.dado, null);
+  assert.doesNotMatch(b.app.innerHTML, /injetado/);
+});
+
+test("Conta Nuvio: espera em segundo plano, retoma ao voltar e trata recusa e limite sem repetir", async () => {
+  let estado = "scanned";
+  const b = await bancadaConta({ responder(p) {
+    if (p.rota.endsWith("poll_tv_login_session")) return estado === "limite" ? Response.json({}, {status:429}) : { status: estado };
+  }});
+  await b.run("nEntrarConta()");
+  b.ctx.document.visibilityState = "hidden";
+  b.eventos.visibilitychange();
+  await b.run("nConsultarLogin(nLogin)");
+  assert.equal(b.pedidos.length, 2);
+  b.ctx.document.visibilityState = "visible";
+  b.eventos.visibilitychange();
+  await b.drenar();
+  assert.match(textoVisivel(b.app.innerHTML), /QR lido/);
+  estado = "cancelled";
+  await b.run("nConsultarLogin(nLogin)");
+  assert.match(textoVisivel(b.app.innerHTML), /Acesso cancelado/);
+  estado = "limite";
+  await b.run("nEntrarConta()");
+  await b.run("nConsultarLogin(nLogin)");
+  assert.match(textoVisivel(b.app.innerHTML), /Muitas tentativas/);
+  assert.ok(!b.pedidos.some(p => p.rota.includes("exchange")));
+});
+
+function temaConta(tema, indice) {
+  return [{ settings_json: {
+    features: { theme_settings: { selected_theme: { type: "string", value: tema } } },
+    c_settings_v1: { values: { c_selected_theme: indice }, store0: "nunca-reter-este-blob" },
+  } }];
+}
+
+test("Acentos da conta: todas as cores e nomes batem com a paleta nativa, com contraste nos dois temas", async () => {
+  const { run } = await bancadaConta();
+  const nativo = readFileSync(new URL("../../src/ajustes.c", import.meta.url), "utf8");
+  const fixas = [...nativo.match(/AcentoFixo TEMA_ACENTO\[\] = \{([\s\S]*?)\n\};/)[1]
+    .matchAll(/\{\s*0x(\w{6}), 0x(\w{6}), .*?'([cp])' \},\s+\/\/\s+(\d+)/g)];
+  const web = [...nativo.match(/W_TEMA\[\] = \{([\s\S]*?)\n\};/)[1].matchAll(/"(\w+)"/g)].map(m => m[1]);
+  assert.equal(fixas.length, 18);
+  assert.equal(web.length, 12);
+  const y = rgb => rgb.match(/../g).reduce((s, par, i) => {
+    const x = parseInt(par, 16) / 255;
+    return s + [0.2126, 0.7152, 0.0722][i] * (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  for (const [, fill, marca, familia, indice] of fixas) {
+    const i = Number(indice);
+    const blob = temaConta(web[i] || "WHITE", i < 12 ? (i + 1) % 12 : i)[0].settings_json;
+    const cor = run("nAcentoFixo(nTemaConta(" + JSON.stringify(blob) + "))");
+    assert.equal(cor.acento, fill);
+    assert.equal(cor.acentoMarca, marca);
+    assert.equal(cor.acentoTinta, familia === "c" ? "0b0c0e" : "ffffff");
+    const [a, b] = [y(fill), y(cor.acentoTinta)].sort((a, b) => b - a);
+    assert.ok((a + 0.05) / (b + 0.05) >= 4.5, "contraste de " + indice);
+  }
+  assert.equal(run("nTemaConta({c_settings_v1:{values:{c_selected_theme:0}}})"), 0);
+  assert.equal(run("nTemaConta({selected_theme:'GOLD'})"), 7);
+  assert.equal(run("nTemaConta({selected_theme:'constructor'})"), -1);
+  assert.equal(run("nTemaConta({c_settings_v1:{values:{c_selected_theme:24}}})"), -1);
+});
+
+test("Acentos da conta: perfil principal antes do pareamento, depois o perfil ativo da TV da conta", async () => {
+  let nome = "GOLD";
+  const b = await bancadaConta({ responder(p) {
+    if (p.rota.endsWith("sync_pull_profiles")) return [{ name: "Ana", id: 1 }, { name: "Bia", id: 2, is_primary: true }];
+    if (p.rota.endsWith("sync_pull_profile_settings_blob")) return temaConta(p.corpo.p_profile_id === 2 ? nome : "OCEAN");
+  }});
+  await aprovarConta(b);
+  assert.equal(b.cores["--acento"], "#f2cd64");
+  assert.equal(b.cores["--acento-tinta"], "#0b0c0e");
+  nome = "JADE";
+  await b.run("nCarregaTvsConta(true)");
+  await b.drenar();
+  assert.equal(b.cores["--acento"], "#83e5bc");
+  b.run('st.cred = {tvId:"' + TV_ID + '", celId:"c", celSegredo:"local"}');
+  const mudar = b.run("tratarMensagemWs");
+  const estado = { tela: "home", acento: "aaaaaa", acentoTinta: "000000", acentoMarca: "eeeeee" };
+  mudar({ t: "estado", status: "ativo", perfil: 1, geracao: 1, estado });
+  await b.drenar();
+  assert.equal(b.cores["--acento"], "#1276ce");
+  assert.equal(b.cores["--acento-tinta"], "#ffffff");
+  mudar({ t: "estado", status: "ativo", perfil: 2, geracao: 2, estado });
+  await b.drenar();
+  assert.equal(b.cores["--acento"], "#83e5bc");
+  assert.ok(!b.pedidos.some(p => /watch(ed|_progress)/.test(p.rota)));
+  assert.doesNotMatch(JSON.stringify([...b.local]) + JSON.stringify(b.banco), /nunca-reter-este-blob/);
+  await b.run("nSairConta()");
+  assert.equal(b.cores["--acento"], "#aaaaaa");
+});
+
+test("Acentos da conta: Imersiva acompanha a reprodução e conserva o último visto, mesmo ao abrir outra ficha", async () => {
+  const b = await bancadaConta({ responder(p) {
+    if (p.rota.endsWith("sync_pull_profiles")) return [{ name: "Ana", id: 1 }];
+    if (p.rota.endsWith("sync_pull_profile_settings_blob")) return temaConta("JADE", 15);
+    if (p.rota.endsWith("sync_pull_watch_progress")) return [
+      { content_id: "tt0101", position_ms: 1000, last_watched: 1690000100 },
+      { content_id: "tt0303", position_ms: 0, last_watched: 1790000100 },
+    ];
+    if (p.rota.endsWith("sync_pull_watched_items")) return [
+      { content_id: "tt0202:1:2", watched_at: "2026-02-01T00:00:00Z" },
+      { content_id: "https://outro.test", watched_at: "2026-03-01T00:00:00Z" },
+    ];
+  }});
+  b.run('let artes = []; nCorArte = async id => { artes.push(id); return nAcentoFixo(2); }');
+  await aprovarConta(b);
+  assert.equal(b.run("artes.join()"), "tt0202");
+  assert.equal(b.cores["--acento"], "#1276ce");
+  b.run('st.cred = {tvId:"' + TV_ID + '",celId:"c",celSegredo:"local"}');
+  const estado = (tela, cor, extra) => b.run("tratarMensagemWs")({ t:"estado", status:"ativo", geracao:1, perfil:1, tela,
+    estado:{tela, acento:cor, acentoMarca:cor, acentoTinta:"ffffff", ...extra} });
+  estado("detalhe", "ca0000", { imdb:"tt0404" });
+  assert.equal(b.cores["--acento"], "#1276ce");
+  estado("player", "00aabb", { imdb:"tt0505", tocando:1, pos:10, dur:400, acentoImersivo:1 });
+  assert.equal(b.cores["--acento"], "#00aabb");
+  estado("home", "fadcfa", {});
+  estado("detalhe", "aaaaaa", { imdb:"tt0606" });
+  await b.drenar();
+  assert.equal(b.cores["--acento"], "#00aabb");
+  assert.doesNotMatch(JSON.stringify([...b.local]) + JSON.stringify(b.banco), /tt0202|nunca-reter-este-blob/);
+  b.run("st.cred = null; st.snap = null; render()");
+  assert.equal(b.cores["--acento"], "#00aabb");
+  await b.run("nSairConta()");
+  assert.equal(b.cores["--acento"], undefined);
+});
+
+test("Conta Nuvio: QR gerado inteiramente no Companion abre exatamente o login oficial", async () => {
+  const ctx = vm.createContext({ window: {}, TextEncoder });
+  for (const nome of ["qr-conta", "qr"]) {
+    const u = new URL("https://juntos.test/c/l/" + nome + ".js");
+    const r = respostaCompanion(new Request(u), u);
+    assert.equal(r.status, 200);
+    vm.runInContext(await r.text(), ctx);
+  }
+  const url = "https://nuvio.tv/tv-login?code=" + "d".repeat(32);
+  const svg = ctx.window.nuvioQr(url);
+  const lado = Number(svg.match(/viewBox="0 0 (\d+)/)[1]);
+  const pixels = new Uint8ClampedArray(lado*lado*4).fill(255);
+  for (const [,x,y] of svg.matchAll(/M(\d+),(\d+)h4v4h-4z/g)) {
+    for (let j=0; j<4; j++) for (let i=0; i<4; i++) {
+      const pos = 4*((Number(y)+j)*lado+Number(x)+i);
+      pixels.fill(0,pos,pos+3);
+    }
+  }
+  assert.equal(ctx.jsQR(pixels,lado,lado)?.data, url);
+});
+
+test("Conta Nuvio: script da página exige nonce próprio em cada resposta", async () => {
+  const vistos = new Set();
+  for (const busca of ["", "", "?api=http://127.0.0.1:8788"]) {
+    const u = new URL("https://juntos.test/c"+busca);
+    const r = respostaCompanion(new Request(u), u, { REC_URL:recTeste, NUVIO_LOGIN_PUBLIC_KEY:publicaTeste });
+    const csp = r.headers.get("content-security-policy");
+    assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
+    const nonce = (await r.text()).match(/<script nonce="([0-9a-f]{32})">/)[1];
+    assert.ok(csp.includes("'nonce-" + nonce + "'") && !vistos.has(nonce));
+    vistos.add(nonce);
+  }
+});
+
+test("Imersiva: perfil com PIN ou trava desconhecida não consulta histórico nem carrega capas", async () => {
+  for (const resposta of [
+    [{profile_id:1, pin_enabled:true}], [], [{profile_index:1, pin_enabled:false},{profile_id:1,pin_enabled:true}],
+    Response.json({}, {status:503}),
+  ]) {
+    const b = await bancadaConta({ responder(p) {
+      if (p.rota.endsWith("sync_pull_profiles")) return [{profile_index:1,name:"Ana"}];
+      if (p.rota.endsWith("sync_pull_profile_locks")) return resposta;
+      if (p.rota.endsWith("sync_pull_profile_settings_blob")) return temaConta("JADE",15);
+    }});
+    await aprovarConta(b);
+    assert.equal(b.pedidos.some(p => /watch(ed|_progress)/.test(p.rota)), false);
+    assert.ok(b.pedidos.some(p => p.rota.endsWith("sync_pull_profile_locks")));
+  }
+});
+
+test("Imersiva: uma arte atrasada não troca a cor que veio do player, nem a cor após sair ou mudar de perfil", async () => {
+  for (const passo of ["player","sair","perfil"]) {
+    const b = await bancadaConta({ responder(p) {
+      if (p.rota.endsWith("sync_pull_profiles")) return [{profile_index:1,name:"Ana"}, {profile_index:2,name:"Bia"}];
+      if (p.rota.endsWith("sync_pull_profile_settings_blob")) return temaConta("OCEAN",p.corpo.p_profile_id === 1 ? 15 : 2);
+      if (p.rota.endsWith("sync_pull_watched_items")) return [{content_id:"tt1001",watched_at:1690000100}];
+    }});
+    b.run('let terminar; nCorArte = () => new Promise(r => terminar = r)');
+    await aprovarConta(b);
+    assert.equal(b.run("typeof terminar"), "function");
+    if (passo === "sair") await b.run("nSairConta()");
+    else {
+      b.run('st.cred = {tvId:"' + TV_ID + '",celId:"c",celSegredo:"local"}');
+      b.run("tratarMensagemWs")({t:"estado",status:"ativo",geracao:1,perfil:passo==="perfil"?2:1,tela:"player",
+        estado:{tela:"player",imdb:"tt2002",pos:45,dur:300,tocando:1,acento:"aa5e68",acentoTinta:"ffffff",acentoMarca:"fdb4bc",acentoImersivo:1}});
+    }
+    b.run("terminar(nAcentoFixo(7))");
+    await b.drenar();
+    assert.equal(b.cores["--acento"], passo==="sair" ? undefined : passo==="perfil" ? "#1276ce" : "#aa5e68");
+  }
+});
+
+test("Conta Nuvio: logout não apaga outra conta aberta mais tarde em outra aba", async () => {
+  const a = await bancadaConta();
+  await aprovarConta(a);
+  const s = a.run("nSessaoConta")(sessaoTeste("pessoa-b"));
+  a.banco.dado = s;
+  await a.run("nSairConta()");
+  assert.equal(a.banco.dado?.sub,"pessoa-b");
+  assert.equal(a.run("nConta?.sub"),"pessoa-b");
+  assert.ok(!a.pedidos.some(p=>p.rota.includes("/logout")));
+});
+
+test("Conta Nuvio: um logout local não é desfeito se o banco ficar indisponível na exclusão", async () => {
+  const a = await bancadaConta();
+  await aprovarConta(a);
+  a.run("const lerBanco = nBancoConta; nBancoConta = v => v === null ? Promise.reject(new Error('storage')) : lerBanco(v)");
+  await a.run("nSairConta()");
+  assert.equal(a.run("nConta"),null);
+  const b = await bancadaConta({banco:a.banco,local:a.local});
+  assert.equal(b.run("nConta"),null);
+  assert.equal(b.pedidos.length,0);
+});
+
+test("Imersiva: cores da arte e do texto conferem com corviva_da_arte e corviva_tokens", async () => {
+  const { run } = await bancadaConta();
+  const ler = run("nCorPixels");
+  const pixels = cor => new Uint8ClampedArray(Array.from({length:32}, () =>
+    [...cor.match(/../g).map(p => parseInt(p,16)),255]).flat());
+  for (const [amostra, fill, marca, tinta] of [
+    ["279a57","078646","8ce1a5","ffffff"], ["2d89ee","0874d9","a7cefe","ffffff"],
+    ["ebad32","fec766","fec766","0b0c0e"], ["c12e4f","dc2b57","ffb3ba","ffffff"],
+    ["67529f","7e65c1","cdc0fd","ffffff"], ["a73562","c94277","feb1c8","ffffff"],
+  ]) {
+    const cor = ler(pixels(amostra));
+    assert.deepEqual([cor.acento,cor.acentoMarca,cor.acentoTinta], [fill,marca,tinta]);
+  }
+  assert.equal(ler(pixels("999999")),null);
+  assert.equal(ler(new Uint8ClampedArray(80)),null);
+});
+
+test("Conta Nuvio: reabre offline com o acento salvo do perfil principal e descarta a cor ao sair", async () => {
+  const a = await bancadaConta({ responder(p) {
+    if (p.rota.endsWith("sync_pull_profile_settings_blob")) return temaConta("GOLD",1);
+  }});
+  await aprovarConta(a);
+  assert.equal(a.cores["--acento"], "#f2cd64");
+  const b = await bancadaConta({local:a.local,banco:a.banco,responder() { throw Error("offline"); }});
+  assert.ok(b.run("nConta"));
+  assert.equal(b.cores["--acento"], "#f2cd64");
+  await b.run("nSairConta()");
+  assert.equal(b.cores["--acento"],undefined);
+  assert.equal(a.local.has("nuvio_companion_acento_v1"),false);
+});
+
+test("Conta Nuvio: uma falha de rede na renovação não dispara outra para os perfis", async () => {
+  const b = await bancadaConta({ responder(p) {
+    if (p.rota.includes("grant_type=refresh_token")) throw Error("offline");
+  }});
+  await aprovarConta(b);
+  await b.run("nConta.expira=1; nCarregaTvsConta(true)");
+  await b.drenar();
+  assert.equal(b.pedidos.filter(p=>p.rota.includes("grant_type=refresh_token")).length,1);
+  assert.ok(b.banco.dado);
+});
+
+test("Avatar da conta: resolve o catálogo uma vez, prioriza a foto própria e segue o perfil da TV", async () => {
+  const b = await bancadaConta({ responder(p) {
+    if (p.rota.endsWith("sync_pull_profiles")) return [
+      {profile_index:1, name:"Marina", is_primary:true, avatar_id:"oficial-a", avatar_url:null},
+      {profile_index:2, name:"Lucas", avatar_id:"oficial-b", avatar_url:"https://fotos.test/lucas.jpg"},
+    ];
+    if (p.rota.endsWith("get_avatar_catalog")) return [
+      {id:"oficial-a",storage_path:"animals/azul-v1.png"}, {id:"oficial-b",storage_path:"animals/verde-v1.png"},
+    ];
+  }});
+  await aprovarConta(b);
+  const linha = () => b.run("nLinhaConta()");
+  const oficial = authTeste + "/storage/v1/object/public/avatars/animals/azul-v1.png";
+  assert.ok(linha().includes(oficial));
+  assert.match(linha(), /Marina · Lucas/);
+  assert.match(linha(), /data-n="folha" data-v="nuvio"/);
+  assert.match(linha(), /referrerpolicy="no-referrer"/);
+  assert.doesNotMatch(linha(), /lucas\.jpg/);
+  assert.ok(b.run("nFolhaConta()").includes(oficial));
+  assert.match(b.run("nFolhaConta()"), /fotos\.test\/lucas\.jpg/);
+  assert.doesNotMatch(b.run("nFolhaConta()"), /verde-v1/);
+  assert.doesNotMatch(JSON.stringify([b.banco,...b.local]), /azul-v1|lucas\.jpg|oficial-a/);
+  await b.run("nCarregaTvsConta(true)");
+  await b.drenar();
+  const catalogo = b.pedidos.filter(p => p.rota.endsWith("get_avatar_catalog"));
+  assert.equal(catalogo.length,1);
+  assert.deepEqual(catalogo[0].corpo,{});
+  assert.equal(catalogo[0].headers.authorization,undefined);
+  b.run('st.cred={tvId:"'+TV_ID+'",celId:"c",celSegredo:"local"}');
+  b.run("tratarMensagemWs")({t:"estado",status:"ativo",geracao:1,perfil:2,estado:{tela:"home"}});
+  assert.match(linha(), /fotos\.test\/lucas\.jpg/);
+  assert.match(b.app.innerHTML.split("</header>")[0], /fotos\.test\/lucas\.jpg/);
+  b.run('st.cred.tvId="ffffffffffffffffffffffffffffffff"; render()');
+  assert.ok(linha().includes(oficial));
+  assert.doesNotMatch(b.app.innerHTML.split("</header>")[0], /fotos\.test\/lucas\.jpg|azul-v1/);
+  await b.run("nSairConta()");
+  assert.doesNotMatch(linha(), /azul-v1|lucas\.jpg|Marina|Lucas/);
+});
+
+test("Avatar da conta: imagem inválida ou quebrada mantém inicial, cor e alinhamento", async () => {
+  const b = await bancadaConta({ responder(p) {
+    if (p.rota.endsWith("sync_pull_profiles")) return [
+      {profile_index:1,name:"Ágata",avatar_url:"https://fotos.test/quebrada.png",avatar_color_hex:"#adeaff"},
+      {profile_index:2,name:"Gui",avatar_url:"javascript:alert(11)",avatar_id:"externo",avatar_color_hex:'red;position:fixed'},
+      {profile_index:3,name:"Nina",avatar_url:"https://usuario@fotos.test/privada.png",avatar_id:"invalido"},
+    ];
+    if (p.rota.endsWith("get_avatar_catalog")) return [
+      {id:"externo",storage_path:"//exemplo.test/sem.png"},{id:"invalido",storage_path:"../invalido.png"},
+    ];
+  }});
+  await aprovarConta(b);
+  assert.match(b.run("nLinhaConta()"),/quebrada\.png/);
+  b.eventos.error({target:{dataset:{avatarPerfil:"1"}, getAttribute:()=>"https://fotos.test/quebrada.png"}});
+  const linha = b.run("nLinhaConta()");
+  assert.match(linha,/>Á<\/span>/);
+  assert.match(linha,/#adeaff/i);
+  assert.doesNotMatch(linha,/<img|quebrada/);
+  assert.doesNotMatch(b.run("nFolhaConta()"), /javascript:|exemplo\.test|invalido\.png|privada\.png|position:fixed/);
+});
+
+test("Avatar da conta: uma resposta tardia do catálogo não reaparece depois do logout", async () => {
+  let concluir;
+  const b = await bancadaConta({responder(p){
+    if (p.rota.endsWith("sync_pull_profiles")) return [{profile_index:1,name:"Eva",avatar_id:"a"}];
+    if (p.rota.endsWith("get_avatar_catalog")) return new Promise(ok=>{concluir=ok;});
+  }});
+  await aprovarConta(b);
+  assert.match(b.run("nLinhaConta()"),/>E<\/span>/);
+  await b.run("nSairConta()");
+  concluir([{id:"a",storage_path:"animals/atrasada-v1.png"}]);
+  await b.drenar();
+  assert.doesNotMatch(b.app.innerHTML,/atrasada-v1|Eva/);
+  assert.equal(b.run("nPerfisConta.size"),0);
+});
+
+test("Imersiva: esperar a arte do próximo filme não confirma a paleta do anterior", () => {
+  const { l, tvCx } = criarTv(1, "Ana");
+  l.mensagem(tvCx, {t:"estado",tela:"player",imdb:"tt1000",tocando:1,pos:10,
+    acento:"6468d9",acentoTinta:"ffffff",acentoMarca:"bec6fe",acentoImersivo:1});
+  l.mensagem(tvCx, {t:"estado",tela:"player",imdb:"tt1000",pos:20});
+  assert.equal(l.serializar().estado.acentoImersivo, 1);
+  l.mensagem(tvCx, {t:"estado",tela:"player",imdb:"tt2000",pos:1});
+  assert.equal(l.serializar().estado.acentoImersivo, 0);
+});
+
+test("Imersiva: em TV antiga, a arte que chega depois de fechar o player ainda é a do último visto", async () => {
+  const b = await bancadaConta({ responder(p) {
+    if (p.rota.endsWith("sync_pull_profiles")) return [{profile_index:1,name:"Ana"}];
+    if (p.rota.endsWith("sync_pull_profile_settings_blob")) return temaConta("OCEAN",15);
+    if (p.rota.endsWith("sync_pull_watched_items")) return [{content_id:"tt1001",watched_at:1690000100}];
+  }});
+  b.run("let entregar; nCorArte = id => id === 'tt1001' ? nAcentoFixo(2) : new Promise(ok => entregar = ok)");
+  await aprovarConta(b);
+  assert.equal(b.cores["--acento"],"#1276ce");
+  b.run('st.cred={tvId:"'+TV_ID+'",celId:"c",celSegredo:"local"}');
+  const evento = (tela, imdb, extra={}) => b.run("tratarMensagemWs")({
+    t:"estado",status:"ativo",geracao:1,perfil:1,tela,
+    estado:{tela,imdb,tocando:1,pos:100,acento:"ffeecc",acentoMarca:"ffeecc",acentoTinta:"0b0c0e",...extra},
+  });
+  evento("player","tt2002");
+  assert.equal(b.cores["--acento"],"#1276ce");
+  evento("detalhe","tt3003");
+  b.run("entregar(nAcentoFixo(5))");
+  await b.drenar();
+  assert.equal(b.cores["--acento"],"#b85a09");
+  evento("player","tt4004");
+  evento("player","tt4004",{acentoImersivo:1,acento:"6468d9"});
+  b.run("entregar(nAcentoFixo(1))");
+  await b.drenar();
+  assert.equal(b.cores["--acento"],"#6468d9");
 });

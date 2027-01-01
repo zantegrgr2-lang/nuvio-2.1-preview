@@ -19,7 +19,10 @@ static int c_xtreamLimitada = 0;
 static int c_regNegado = 0;
 static int c_videoFalhou = 0;
 static int c_videoErrIdent = 0;
+static int c_tocarOk = 0;
 static int c_offline = 0;
+static int c_redeTemOk = 0, c_redeFalhas = 0;
+static unsigned c_redeHaMs = 0;
 static int c_addonsN = 1;
 static int c_debridSemPlano = 0;
 static int c_debridRecusa = 0;
@@ -43,6 +46,10 @@ typedef struct {
 } BotaoDesenhado;
 static BotaoDesenhado c_botoes[8];
 static int c_nBotoes = 0;
+// O Android mede o rótulo nos dois pesos antes de desenhar o escolhido.
+// Guardar as linhas pela textura permite observar só a que chegou ao desenho.
+static BotaoDesenhado c_linhas[24];
+static unsigned c_nLinhas;
 typedef struct {
   float x, y, w, h;
   void (*at)(int, int);
@@ -80,6 +87,44 @@ int perfis_sessao_travar(uint64_t g) { return g == 1; }
 void perfis_sessao_destravar(void) {}
 const char *sessao_usuario(void) { return "u"; }
 
+// Dependências inativas do player, sem rede, mídia ou telas auxiliares.
+void aev_player_evento(int acao, const char *tipo, const char *id, long long pos, long long dur) {}
+int ajustes_player_botoes_esquerda(void) { return 0; }
+int ajustes_relogio_negrito(void) { return 0; }
+int canallista_abrir(void) { return 0; }
+int canallista_recentes(void) { return 0; }
+int canallista_setas_canal(void) { return 0; }
+int canallista_zap(int dir) { return 0; }
+void cenas_tecla(void) {}
+int central_aberta(void) { return 0; }
+void desc_pedir_titulo_semente(const char *imdb, long tmdb, const char *tipo,
+                               const char *titulo, const char *ano, const char *poster) {}
+int dvtela_visivel(void) { return 0; }
+int extras_youtube_abrir_url(const char *url) { return 0; }
+float ftv_texto(TxtEstilo e, const char *s, float x, float yc, float max, int al,
+                float f, float forca, float a) { return 0.0f; }
+void ialegtrad_invalidar(void) {}
+int juntos_ativo(void) { return 0; }
+const char *juntosui_segurando(void) { return NULL; }
+void liveturbo_definir_cabecalhos(const char *cabs) {}
+int liveturbo_disponivel(void) { return 0; }
+void liveturbo_parar(void) {}
+const char *liveturbo_resolver(const char *fonte, char *buf, size_t n) { return NULL; }
+NesteEstado neste_estado(const char *id, int t, int e, NesteElenco *out) { return NESTE_NADA; }
+int partescartao_visivel(void) { return 0; }
+int pausao_voltar(void) { return 0; }
+const FmCredito *pessoa_creditos(void) { return NULL; }
+long pessoa_id(void) { return 0; }
+int pessoa_n_creditos(void) { return 0; }
+void pessoa_pedir(long id, const char *nome, const char *foto) {}
+int pessoa_pronta(void) { return 0; }
+unsigned pessoa_revisao(void) { return 0; }
+void playinfo_abrir_de(void (*volta)(void)) {}
+void proxyts_definir_cabecalhos(const char *cabs) {}
+int reacao_visivel(void) { return 0; }
+int stream_youtube_canon(const char *url, char *dst, unsigned tam) { return 0; }
+void video_volume(int pct) {}
+
 // Catalogo
 static CatItem c_catItem;
 const CatItem *cat_item(int i) { return i == 0 ? &c_catItem : NULL; }
@@ -104,10 +149,11 @@ const char *video_url_atual(void) { return c_urlAtual; }
 int video_registro_negado(void) { return c_regNegado; }
 int video_falhou(void) { return c_videoFalhou; }
 int video_erro_identificado(void) { return c_videoErrIdent; }
-int video_tocar(const char *u) { (void)u; return 0; }
+int video_tocar(const char *u) { (void)u; return c_tocarOk; }
 int video_tocar_posicao(const char *u, double s) { (void)u; (void)s; return 0; }
 int video_tocar_retomada(const char *u, double s, double p) { (void)u; (void)s; (void)p; return 0; }
-void video_parar(void) {}
+// Como no webOS e no Android: parar apaga a falha e o texto dela.
+void video_parar(void) { c_erroTexto = ""; c_videoFalhou = 0; }
 void video_pausar(int p) { (void)p; }
 void video_buscar(double s) { (void)s; }
 void video_buscar_preciso(double s) { (void)s; }
@@ -191,6 +237,12 @@ int xtream_url_limitada(const char *u) { (void)u; return c_xtreamLimitada; }
 int xtream_conexoes_limitadas(void) { return 0; }
 int xtream_canal_limitado(const char *id) { (void)id; return 0; }
 int rede_saude_offline(void) { return c_offline; }
+int rede_saude_resumo(int *falhas, int *hosts, char *ultHost, size_t tam, unsigned *haMs) {
+  *falhas = c_redeFalhas; *hosts = c_redeFalhas > 0;
+  if (ultHost && tam) ultHost[0] = 0;
+  if (haMs) *haMs = c_redeHaMs;
+  return c_redeTemOk;
+}
 int addons_n(void) { return c_addonsN; }
 int addons_ocupado(void) { return 0; }
 int addons_motivo_vazio(char *d, unsigned n) { if (d && n) d[0] = 0; return 0; }
@@ -277,6 +329,10 @@ void ponteiro_alvo_arrastavel(void) {}
 int ponteiro_ativo(void) { return 0; }
 int ponteiro_tem_toque(void) { return 0; }
 float gfx_escala_ui(void) { return 1.0f; }
+float gfx_escala(void) { return 1.0f; }
+float gfx_escala_txt(void) { return 1.0f; }
+float gfx_escala_txt_entrar(void) { return 1.0f; }
+void gfx_escala_sair(float a) { (void)a; }
 void gfx_cor(GfxRect r, float ra, float cr, float cg, float cb, float ca) { (void)r; (void)ra; (void)cr; (void)cg; (void)cb; (void)ca; }
 void gfx_rect(GfxRect r, GLuint t, GfxModo m, float a, float b, float c, float d, float e, float f, float g, float h) {
   (void)r; (void)t; (void)m; (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h;
@@ -300,20 +356,32 @@ TxtLinha txt_linha(TxtEstilo e, const char *s, int r, int g, int b, int a) {
   return l;
 }
 TxtLinha txt_linha_corta(TxtEstilo e, const char *s, int r, int g, int b, int a, float w) {
-  if (e == TXT_G21B && s && c_nBotoes < (int)(sizeof c_botoes / sizeof c_botoes[0])) {
-    BotaoDesenhado *bd = &c_botoes[c_nBotoes++];
+  TxtLinha l = txt_linha(e, s, r, g, b, a);
+  if ((e == TXT_PAPEL_BODY_L || e == TXT_PAPEL_BODY_L_STRONG) && s) {
+    assert(c_nLinhas < sizeof c_linhas / sizeof c_linhas[0]);
+    BotaoDesenhado *bd = &c_linhas[c_nLinhas++];
     snprintf(bd->rotulo, sizeof bd->rotulo, "%s", s);
-    bd->icone[0] = 0;
-    bd->foco = (r < 128) ? 1.0f : 0.0f;
-    bd->x = 0.0f; bd->y = 0.0f; bd->w = w; bd->h = 60.0f;
+    bd->foco = e == TXT_PAPEL_BODY_L_STRONG;
+    l.tex = c_nLinhas;
   }
-  return txt_linha(e, s, r, g, b, a);
+  return l;
+}
+void txt_desenhar_rect(TxtLinha l, GfxRect r, float cr, float cg, float cb, float a) {
+  if (!l.tex || l.tex > c_nLinhas || a < 0.5f) return;
+  assert(c_nBotoes < (int)(sizeof c_botoes / sizeof c_botoes[0]));
+  BotaoDesenhado *bd = &c_botoes[c_nBotoes++];
+  *bd = c_linhas[l.tex - 1];
+  bd->x = r.x; bd->y = r.y; bd->w = r.w; bd->h = r.h;
+}
+void txt_desenhar_tom(TxtLinha l, float x, float y, float cr, float cg, float cb, float a) {
+  txt_desenhar_rect(l, (GfxRect){ x, y, l.w, l.h }, cr, cg, cb, a);
 }
 int txt_largura(TxtEstilo e, const char *s) { (void)e; return s ? (int)strlen(s) * 10 : 0; }
 float txt_bloco_corta(TxtEstilo e, const char *s, int r, int g, int b, float x, float y, float w, float ld, float a, int ml) {
   (void)e; (void)s; (void)r; (void)g; (void)b; (void)x; (void)y; (void)w; (void)a; (void)ml; return ld;
 }
 void txt_desenhar_alpha(TxtLinha l, float x, float y, float a) { (void)l; (void)x; (void)y; (void)a; }
+float plrui_apoio(float al) { return al; }
 float plrui_botao_largura(const char *rot, const char *ic) {
   return (float)txt_largura(TXT_G21B, rot) + 56.0f + (ic ? 34.0f : 0.0f);
 }
@@ -401,10 +469,13 @@ int dvtela_evento(const SDL_Event *e, Uint32 a) { (void)e; (void)a; return 0; }
 void dvtela_sair(int m, Uint32 a) { (void)m; (void)a; }
 int reacao_evento(const SDL_Event *e, int v) { (void)e; (void)v; return 0; }
 void reacao_fechar(void) {}
+void reacao_recolher(void) {}
 int partescartao_evento(const SDL_Event *e) { (void)e; return 0; }
 void partescartao_zerar(void) {}
 int posplay_evento(const SDL_Event *e) { (void)e; return 0; }
 void posplay_fechar(void) {}
+void posplay_recolher(void) {}
+int posplay_na_tela(void) { return 0; }
 int posplay_abrir_relacionados(int i) { (void)i; return 0; }
 int pausao_visivel(void) { return 0; }
 float pausao_anim_alfa(void) { return 0.0f; }
@@ -534,6 +605,9 @@ int ajustes_show_skip_credits(void) { return 0; }
 int ajustes_show_skip_cena(void) { return 0; }
 int fontepref_escolher(const char *id) { (void)id; return -1; }
 int fontepref_escolher_manual(const char *id) { (void)id; return -1; }
+int fontepref_preserva_4k(const char *id, const Stream *grupo, const Stream *outra) {
+  (void)id; (void)grupo; (void)outra; return 0;
+}
 int fontepref_escolher_lista_next(const char *id, const Stream *s, int n,
                                   int (*pode)(int, int, void *), void *ctx) {
   (void)id; (void)s; (void)n; (void)pode; (void)ctx; return -1;
@@ -730,7 +804,10 @@ static void resetCenario(void) {
   c_regNegado = 0;
   c_videoFalhou = 0;
   c_videoErrIdent = 0;
+  c_tocarOk = 0;
   c_offline = 0;
+  c_redeTemOk = c_redeFalhas = 0;
+  c_redeHaMs = 0;
   c_addonsN = 1;
   c_debridSemPlano = 0;
   c_debridRecusa = 0;
@@ -744,9 +821,209 @@ static void resetCenario(void) {
 }
 
 static void desenharCartao(void) {
+  c_nLinhas = 0;
   c_nBotoes = 0;
   c_nAlvos = 0;
   corpoErro((GfxRect){ 0.0f, 0.0f, erroLargura(), alturaErro() }, 1.0f, NULL);
+}
+
+static void duasFontes(void) {
+  Stream l[2] = {
+    mkStream("2160p Remux", "https://cdn.invalid/f0.mkv", 2160, 4000, 0),
+    mkStream("1080p WEB-DL", "https://cdn.invalid/f1.mkv", 1080, 1500, 0),
+  };
+  stream_definir_lista(l, 2);
+  stream_definir_atual(0);
+}
+
+static void falhar(const char *erro) {
+  c_erroTexto = erro;
+  c_videoFalhou = 1;
+  c_videoErrIdent = 1;
+  player_abrir(0, NULL);
+  player_erro_fonte();
+}
+
+static void testar_promessas(void) {
+  // 403 sem outra fonte: nada de "Separei outra" nem botao morto.
+  resetCenario();
+  falhar("40403 server error:40403");
+  assert(!strcmp(erroTitulo, FT_FONTE_RECUSOU_L1));
+  assert(!strcmp(erroDica, "Abra Fontes para escolher outra opção ou recarregar."));
+  assert(erroFarolAcao == FAROL_A_NENHUMA && erroBotoesN() == 2);
+  player_encerrar();
+
+  // Sem internet: nao promete tentar sozinho.
+  resetCenario();
+  c_offline = 1;
+  falhar("40403 server error:40403");
+  assert(!strcmp(erroTitulo, FT_REDE_FORA_L1));
+  assert(!strcmp(erroDica, "Confira a internet da TV e tente de novo, ou escolha outra fonte."));
+  player_encerrar();
+
+#ifndef NV_ANDROID
+  const char *redeErro = "300 Network error";
+#else
+  const char *redeErro = "2001 player error:2";
+#endif
+  // Sem resposta recente (ou com falha depois dela) nao afirma a internet.
+  struct { int tem, falhas; unsigned ha; int provada; } rede[] = {
+    { 0, 0, 0, 0 }, { 1, 2, 1000, 0 }, { 1, 0, 31000u, 0 }, { 1, 0, 1000, 1 },
+  };
+  for (size_t i = 0; i < sizeof rede / sizeof rede[0]; i++) {
+    resetCenario();
+    c_redeTemOk = rede[i].tem;
+    c_redeFalhas = rede[i].falhas;
+    c_redeHaMs = rede[i].ha;
+    falhar(redeErro);
+    assert(farol_veredito()->regra->codigo == FAROL_C_REDE_NAO_CHEGA);
+    assert(!strcmp(erroTitulo, rede[i].provada ? FT_REDE_NAO_CHEGA_L1
+                                               : "Sua conexão não chegou até a fonte."));
+    // Sem outra fonte, a frase nao promete separar uma.
+    assert(!strcmp(erroDica, rede[i].provada ? "Abra Fontes para escolher outra opção ou recarregar."
+        : "Confira a internet da TV e tente de novo, ou escolha outra fonte."));
+    assert(erroFarolAcao == FAROL_A_RECONECTAR_REDE);
+    player_encerrar();
+  }
+  resetCenario();
+  duasFontes();
+  c_redeTemOk = 1; c_redeHaMs = 1000;
+  falhar(redeErro);
+  assert(!strcmp(erroDica, FT_REDE_NAO_CHEGA_L2));
+  // Corrigir a causa com o cartao na tela nao mexe no foco nem conta outro erro.
+  { uint64_t seq = player_ultimo_erro_seq();
+    erroBotao = 1; erroAnim = 1.0f;
+    player_erro_fonte_corrigir("titulo novo", "dica nova");
+    assert(!strcmp(erroTitulo, "titulo novo") && !strcmp(erroDica, "dica nova"));
+    assert(erroBotao == 1 && erroAnim == 1.0f && player_ultimo_erro_seq() == seq); }
+  player_encerrar();
+
+  // Formato repetido: "outro formato" so com outro formato; sem ele, a
+  // alternativa da regra em vez de cartao sem botao.
+  for (int caso = 0; caso < 3; caso++) {   // sem outra, mesmo formato, outro
+    resetCenario();
+    if (caso) {
+      Stream l[2] = {
+        mkStream("2160p Remux", "https://cdn.invalid/f0.mkv", 2160, 4000, 0),
+        mkStream("1080p WEB-DL", caso == 2 ? "https://cdn.invalid/f1.mp4"
+                                           : "https://cdn.invalid/f1.mkv", 1080, 1500, 0),
+      };
+      stream_definir_lista(l, 2);
+      stream_definir_atual(0);
+    }
+    FarolFatos f;
+    farolregra_fatos_iniciar(&f);
+    f.plat = FP_ANDROID;
+    f.addonsQtd = 1;
+    f.erro.classe = FC_FORMATO;
+    f.falhasSeguidas = 2;
+    f.externoDisponivel = 0;
+    farol_teste_fatos(&f);
+    player_abrir(0, NULL);
+    player_erro_fonte();
+    assert(farol_veredito()->regra->codigo == FAROL_C_TV_FORMATO_REPETE);
+    assert(erroFarolAcao == (caso == 2 ? FAROL_A_FONTE_OUTRO_FORMATO : FAROL_A_LIMPAR_CACHE));
+    player_encerrar();
+  }
+
+#ifndef NV_ANDROID
+  // uMS 100 e 202 nao culpam o formato; o 203 continua culpando.
+  const char *formato[] = { "100 Playing error", "202 Media Not Found", "203 AV Type Not Founded" };
+  for (int i = 0; i < 3; i++) {
+    resetCenario();
+    duasFontes();
+    falhar(formato[i]);
+    int cod = farol_veredito()->regra->codigo;
+    assert(cod == FAROL_C_TV_FORMATO || cod == FAROL_C_TV_FORMATO_REPETE);
+    assert(!strcmp(erroTitulo, i < 2 ? "Não foi possível abrir a fonte"
+        : cod == FAROL_C_TV_FORMATO ? FT_TV_FORMATO_L1 : FT_TV_FORMATO_REPETE_L1));
+    player_encerrar();
+  }
+#endif
+  puts("ok  cartao nao promete fonte, internet, retomada nem formato sem prova");
+}
+
+// Video carregado que falha, fonte descartada (video_parar) e cartao depois.
+static void descartarCom403(void) {
+  resetCenario();
+  duasFontes();
+  c_tocarOk = 1;
+  player_abrir(0, "https://cdn.invalid/f0.mkv");
+  assert(comVideo);
+  c_erroTexto = "40403 server error:40403";
+  c_videoFalhou = c_videoErrIdent = 1;
+  player_voltar_a_esperar();
+  assert(!c_erroTexto[0]);
+}
+
+static void assertCausa403(int temCausa) {
+  player_erro_fonte();
+  FarolErro fe;
+  assert(player_ultimo_erro_farol(&fe, NULL));
+  assert(temCausa ? fe.classe == FC_HTTP : fe.classe == FC_NENHUMA);
+  assert(temCausa == !strcmp(erroTitulo, FT_FONTE_RECUSOU_L1));
+}
+
+static void testar_causa_guardada(void) {
+  // Fila esgotada: o app deixa a lista sem fonte atual antes do cartao.
+  descartarCom403();
+  stream_definir_atual(-1);
+  assertCausa403(1);
+  player_encerrar();
+
+  // Outra fonte escolhida que morre antes de abrir (torrent sem peers).
+  descartarCom403();
+  stream_definir_atual(1);
+  assertCausa403(0);
+  player_encerrar();
+
+  // Busca nova que voltou vazia.
+  descartarCom403();
+  stream_definir_lista(NULL, 0);
+  assertCausa403(0);
+  player_encerrar();
+
+  descartarCom403();
+  player_voltar_a_esperar();   // a segunda parada, sem texto, nao apaga a causa
+  assertCausa403(1);
+  player_encerrar();
+
+  // Outra fonte, ou outro titulo, que falha sem texto nao herda o 403.
+  descartarCom403();
+  player_definir_fonte("https://cdn.invalid/f1.mkv");
+  assertCausa403(0);
+  player_encerrar();
+
+  descartarCom403();
+  player_abrir(0, NULL);
+  assertCausa403(0);
+  player_encerrar();
+
+  descartarCom403();
+  player_encerrar();
+  assert(!erroTextoGuardado[0]);
+
+  descartarCom403();
+  assertCausa403(1);
+  player_limpar_erro_fonte();
+  assertCausa403(0);
+  player_encerrar();
+
+  // "Tentar de novo" com o video ainda falho: a busca nova nao leva a causa.
+  resetCenario();
+  c_tocarOk = 1;
+  player_abrir(0, "https://cdn.invalid/f0.mkv");
+  c_erroTexto = "40403 server error:40403";
+  c_videoFalhou = c_videoErrIdent = 1;
+  player_erro_fonte();
+  erroFarolAcao = FAROL_A_TENTAR_DE_NOVO;
+  erroExecutarFarol();
+  assert(player_pediu_farol_acao() == FAROL_A_TENTAR_DE_NOVO);
+  player_voltar_a_esperar();
+  assertCausa403(0);
+  player_encerrar();
+
+  puts("ok  causa sobrevive a parada do video e nao passa para outra fonte");
 }
 
 static void testar_veredito_3_botoes_e_fontes(void) {
@@ -890,6 +1167,25 @@ static void testar_acoes_fonte_dv_dts_menor(void) {
     player_encerrar();
   }
 
+  // Ha outra fonte, mas nao a que a acao pede: maior, ou tambem com DTS.
+  for (int i = 0; i < 2; i++) {
+    resetCenario();
+    Stream l[2] = {
+      mkStream("1080p SDR DTS", "https://cdn.invalid/f0.mkv", 1080, 1200, 0),
+      mkStream("2160p SDR DTS", "https://cdn.invalid/f1.mkv", 2160, 4000, 0),
+    };
+    stream_definir_lista(l, 2);
+    stream_definir_atual(0);
+    farol_teste_fatos(&casos[i].fx);
+    player_abrir(0, NULL);
+    player_erro_fonte();
+    // Sem fonte menor a alternativa da regra (buffer) vale; sem DTS nao ha.
+    assert(!i ? erroFarolAcao == FAROL_A_NENHUMA && erroBotoesN() == 3
+             : erroFarolAcao == FAROL_A_BUFFER_MAIOR && erroBotoesN() == 4);
+    assert(!strcmp(erroDica, "Tente a próxima fonte ou abra Fontes para escolher outro formato."));
+    player_encerrar();
+  }
+
   // 3) FONTE_SEM_DV (disparado por erroFarolAcao = FAROL_A_FONTE_SEM_DV).
   resetCenario();
   {
@@ -924,7 +1220,9 @@ static void testar_acoes_fonte_dv_dts_menor(void) {
   c_erroTexto = "40403 server error:40403";
   player_abrir(0, NULL);
   player_erro_fonte();
-  assert(erroBotoesN() == 3);
+  assert(erroBotoesN() == 2 && erroFarolAcao == FAROL_A_NENHUMA);
+  erroFarolAcao = FAROL_A_PROXIMA_FONTE;   // a lista mudou depois do desenho
+  erroBotao = 0;
   tecla(SDLK_RETURN);
   int idx = -1;
   assert(stream_farol_troca_escolheu(&idx) == 0);
@@ -1004,13 +1302,16 @@ static void testar_demais_acoes_e_toque(void) {
 #endif
   player_encerrar();
 
-  // Addon nenhum -> acao e FAROL_A_ABRIR_FONTES (excluida: fica cartao com 2 botoes).
+  // A regra geral sugere o celular. O player só oferece abrir Fontes.
   resetCenario();
   c_addonsN = 0;
   player_abrir(0, NULL);
   player_erro_fonte();
+  const FarolVeredito *v = farol_veredito();
+  assert(v && v->regra && v->regra->codigo == FAROL_C_ADDON_NENHUM);
+  assert(!strcmp(v->regra->l2, FT_ADDON_NENHUM_L2));
   assert(!strcmp(erroTitulo, FT_ADDON_NENHUM_L1));
-  assert(!strcmp(erroDica, FT_ADDON_NENHUM_L2));
+  assert(!strcmp(erroDica, "Abra Fontes para escolher outra opção ou recarregar."));
   assert(erroBotoesN() == 2);
   assert(erroFarolAcao == FAROL_A_NENHUMA);
   player_encerrar();
@@ -1060,6 +1361,7 @@ static void testar_prioridades_e_legado(void) {
 
   // 3) player_erro_fonte_motivo preserva texto explicito e erroFarolAcao.
   resetCenario();
+  duasFontes();
   c_erroTexto = "40403 server error:40403";
   player_abrir(0, NULL);
   player_erro_fonte_motivo("Motivo explicito", "Dica explicita");
@@ -1073,6 +1375,7 @@ static void testar_prioridades_e_legado(void) {
   SDL_Keycode backs[] = { SDLK_AC_BACK, SDLK_ESCAPE, SDLK_BACKSPACE, SDLK_DELETE };
   for (size_t i = 0; i < sizeof backs / sizeof backs[0]; i++) {
     resetCenario();
+    duasFontes();
     c_erroTexto = "40403 server error:40403";
     player_abrir(0, NULL);
     player_erro_fonte();
@@ -1100,6 +1403,8 @@ int main(void) {
   testar_acoes_fonte_dv_dts_menor();
   testar_demais_acoes_e_toque();
   testar_prioridades_e_legado();
+  testar_promessas();
+  testar_causa_guardada();
 
   puts("farol_cartao: PASS");
   return 0;

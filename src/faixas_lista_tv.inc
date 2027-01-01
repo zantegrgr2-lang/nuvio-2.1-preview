@@ -61,7 +61,7 @@ static void auvFaixa(int i, GfxRect r, float dt, float a) {
   ftv_foco(m, on, dt); f = m->x;
   ftv_item_ini(r, f); ftv_linha(r, 24, f, a);
   ftv_icone(ic, r.x + 22, yc, 28, f, ativo ? 1 : .74f, a);
-  if (chave) { ftv_chave(dir - 56, yc, chaveAudio, f, a); dir -= 76; }
+  if (chave) { ftv_chave(dir - 64, yc, chaveAudio, f, a); dir -= 84; }
   if (seta) { ftv_icone("pl_chevron-right", dir - 24, yc, 24, f, .6f, a); dir -= 38; }
   if (ativo) { ftv_icone("pl_check", dir - 26, yc, 26, f, 1, a); dir -= 42; }
   if (val[0]) dir -= ftv_texto(TXT_G22M, val, dir, yc, 220, 1, f, .86f, a) + 20;
@@ -71,7 +71,7 @@ static void auvFaixa(int i, GfxRect r, float dt, float a) {
     // Duas tintas em cache, inclusive com fonte importada.
     for (int j = 0; j < 2; j++) {
       int k = ftv_tinta((float)j);
-      float op = j ? .74f * luz : .66f * (1 - luz);
+      float op = j ? plrui_apoio(.74f) * luz : plrui_apoio(.66f) * (1 - luz);
       if (op > .01f) txt_bloco_corta_bruto(TXT_G18M, sub, k, k, k, tx, r.y + 36, dir - tx, 22, op * a, 2);
     }
     ftv_item_fim(); return;

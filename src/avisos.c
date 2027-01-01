@@ -100,6 +100,10 @@ typedef struct {
 } Aviso;
 
 static Aviso itens[AV_MAX];
+// REVISAO DO CONTEUDO DA LISTA: sobe em qualquer mutacao de itens/visto.
+// A folha da Dock usa na chave — um aviso trocado com a mesma contagem nao
+// pode sair com titulo/texto antigos.
+static unsigned avRev;
 static int   n;
 static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
 
@@ -254,11 +258,18 @@ static int por(const char *id, int tipo, const char *titulo, const char *texto, 
   if (tipo == AV_UPDATE && !ajustes_update_notifications()) return 0;
   if (avisodisp_tem(id)) return 0;
   for (i = 0; i < n; i++) if (!strcmp(itens[i].id, id)) {
-    snprintf(itens[i].titulo, sizeof itens[i].titulo, "%s", titulo);
-    snprintf(itens[i].texto, sizeof itens[i].texto, "%s", texto);
+    // colherLocais repoe os mesmos avisos a cada 2 s: reescrever texto igual
+    // nao e mudanca — sem isto a revisao subia em ciclo e a folha da Dock
+    // repreparava a cada 2 s com a Dock parada.
+    if (strcmp(itens[i].titulo, titulo) || strcmp(itens[i].texto, texto)) {
+      avRev++;
+      snprintf(itens[i].titulo, sizeof itens[i].titulo, "%s", titulo);
+      snprintf(itens[i].texto, sizeof itens[i].texto, "%s", texto);
+    }
     return 0;
   }
   if (n >= AV_MAX) { memmove(&itens[0], &itens[1], sizeof itens[0] * (AV_MAX - 1)); n = AV_MAX - 1; }
+  avRev++;
   memset(&itens[n], 0, sizeof itens[n]);
   snprintf(itens[n].id, sizeof itens[n].id, "%s", id);
   itens[n].tipo = tipo;
@@ -309,6 +320,31 @@ void avisos_modo_seguro(const char *id, const char *titulo, const char *texto) {
   toast(novo);
 }
 
+unsigned avisos_revisao(void) { return avRev; }
+
+// ASSINATURA DO CONTEUDO da lista (FNV-1a de id/titulo/texto/visto por item):
+// a chave da folha da Dock compara isto — cobre ate a mudanca que nao passa
+// por contador nenhum, e custa so quando a folha decide servir.
+unsigned long long avisos_lista_assinatura(void) {
+  unsigned long long h = 1469598103934665603ULL;
+  int i;
+  // A colheita reescreve itens[] em fio proprio: sem a trava a assinatura
+  // lia um item partido no meio da troca.
+  pthread_mutex_lock(&trava);
+  for (i = 0; i < n; i++) {
+    const char *campos[3] = { itens[i].id, itens[i].titulo, itens[i].texto };
+    int j;
+    for (j = 0; j < 3; j++) {
+      const unsigned char *p = (const unsigned char *)campos[j];
+      while (*p) { h ^= *p++; h *= 1099511628211ULL; }
+      h ^= 0xff; h *= 1099511628211ULL;
+    }
+    h ^= (unsigned)itens[i].visto + 31u * (unsigned)itens[i].tipo; h *= 1099511628211ULL;
+  }
+  h ^= (unsigned)n; h *= 1099511628211ULL;
+  pthread_mutex_unlock(&trava);
+  return h;
+}
 int avisos_n_novos(void) {
   int i, k = 0;
   for (i = 0; i < n; i++) if (!itens[i].visto) k++;
@@ -365,8 +401,9 @@ static int idHead(const char **cab, char *aut, size_t nAut, char *via, size_t nV
     snprintf(via, nVia, "X-Nuvio-Auth: trakt");
   } else if (sessao_token_copiar(tok, sizeof tok)) {
     // Pela COPIA (#203): a renovacao reescreve o token em outro fio.
-    snprintf(aut, nAut, "Authorization: Bearer %s", tok);
+    int cortou = snprintf(aut, nAut, "Authorization: Bearer %s", tok) >= (int)nAut;
     memset(tok, 0, sizeof tok);
+    if (cortou) return 0;   // cabecalho cortado vira 401 mudo: melhor nao enviar
     snprintf(via, nVia, "X-Nuvio-Auth: nuvio");
   } else return 0;
   cab[0] = aut; cab[1] = via; cab[2] = "Content-Type: application/json"; cab[3] = NULL;
@@ -431,7 +468,7 @@ static int extrairRegistroId(const char *json, char *dst, unsigned tam) {
 
 int avisos_enviar_diagnostico(const char *execucao_id, const char *relatorio,
                               char *registro_id, unsigned tam_registro_id) {
-  char aut[2200], via[40], chave[160], *esc = NULL, *corpo = NULL, *resp = NULL;
+  char aut[NV_AUT_TAM], via[40], chave[160], *esc = NULL, *corpo = NULL, *resp = NULL;
   const char *cab[5];
   char url[300];
   int status = 0, ok = 0;
@@ -518,7 +555,7 @@ static char *logAtual;
 static unsigned ultimoHashAuto;   // so muda depois de um envio que o servidor aceitou
 static void *enviarRegistro(void *u) {
   unsigned hAuto = 0;
-  static char aut[2200], via[40], chave[160];
+  static char aut[NV_AUT_TAM], via[40], chave[160];
   const char *cab[5];
   char *texto = NULL, *corpo, *resp;
   size_t nTexto = 0;
@@ -965,7 +1002,7 @@ static void cartaoFechar(void) {
 #endif
   pthread_mutex_lock(&trava);
   marcarVisto(cartaoId);
-  { int i; for (i = 0; i < n; i++) if (!strcmp(itens[i].id, cartaoId)) itens[i].visto = 1; }
+  { int i; for (i = 0; i < n; i++) if (!strcmp(itens[i].id, cartaoId) && !itens[i].visto) { itens[i].visto = 1; avRev++; } }
   pthread_mutex_unlock(&trava);
   vistosSujos = 1;
 }
@@ -2041,7 +2078,9 @@ void avisos_marcar_visto(const char *id) {
   int i;
   if (!id || !id[0]) return;
   pthread_mutex_lock(&trava);
-  for (i = 0; i < n; i++) if (!strcmp(itens[i].id, id)) itens[i].visto = 1;
+  // Fechar a aba com tudo lido nao e mudanca: a revisao so sobe quando
+  // algum item passa de nao lido a lido de verdade.
+  for (i = 0; i < n; i++) if (!strcmp(itens[i].id, id) && !itens[i].visto) { itens[i].visto = 1; avRev++; }
   marcarVisto(id);
   pthread_mutex_unlock(&trava);
 }
@@ -2050,7 +2089,7 @@ void avisos_marcar_visto(const char *id) {
 void avisos_marcar_lidos(void) {
   int i;
   pthread_mutex_lock(&trava);
-  for (i = 0; i < n; i++) { itens[i].visto = 1; marcarVisto(itens[i].id); }
+  for (i = 0; i < n; i++) if (!itens[i].visto) { itens[i].visto = 1; marcarVisto(itens[i].id); avRev++; }
   pthread_mutex_unlock(&trava);
 }
 
@@ -2188,8 +2227,8 @@ static void avisos_desenharCorpo_(Uint32 agora) {
   // a nova superficie tonal sem retirar a profundidade aprovada da camada.
   { float ar, ag, ab; ajustes_acento(&ar, &ag, &ab);
     GfxRect p = { AVP_X + dx, 24.0f, AVP_W, NV_TELA_H - 48.0f };
-    gfx_vidro_ou_solido(p, 28.0f / AVP_W, GFX_VIDRO_DENS_MODAL, a, GFX_TOK_RGB(NV_C_HOME21_C_0E0F11), 0.94f);
-    if (!ajustes_vidro()) gfx_luz_canto(p, 28.0f / AVP_W, AVP_W * 0.9f, -AVP_W * 0.1f, AVP_W * 0.65f, ar, ag, ab, 0.22f * a); }
+    gfx_vidro_ou_solido(p, gfx_raio_px(p, 28.0f), GFX_VIDRO_DENS_MODAL, a, GFX_TOK_RGB(NV_C_HOME21_C_0E0F11), 0.94f);
+    if (!ajustes_vidro()) gfx_luz_canto(p, gfx_raio_px(p, 28.0f), AVP_W * 0.9f, -AVP_W * 0.1f, AVP_W * 0.65f, ar, ag, ab, 0.22f * a); }
   { TxtLinha t = txt_linha(TXT_HEADLINE, i18n("Avisos"), 240, 242, 248, 255);
     txt_desenhar_alpha(t, AVP_X + dx + AVP_MARG, 64.0f, a); }
   txt_bloco(TXT_CAPTION, i18n("Recomendações, estreias, versões novas, avisos de quem faz o app e o que aconteceu com ele."),
@@ -2206,7 +2245,7 @@ static void avisos_desenharCorpo_(Uint32 agora) {
     if (aberto && !cartao && a > .99f) ponteiro_rolagem(toqueAvisosRolar);
     if (!toquerol_livre(&toqueAvisos))
 #endif
-    rol += (alvo - rol) * 0.25f; }
+    rol += (alvo - rol) * anim_fracao_quadro(0.25f); }
   // A linha da ilha tem 22 de recuo proprio: a caixa dela sai 22 para fora,
   // e o texto continua na prumada do titulo do painel.
   // PONTEIRO (#99): as linhas so com o painel assentado, recortadas a janela

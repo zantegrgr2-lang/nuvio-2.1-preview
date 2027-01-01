@@ -1,6 +1,7 @@
 // NUVIO SENSE — motor de intencoes, Generative UI e acoes reversiveis (Onda 2).
 // Sem armazenamento por thread; zero logs de frase, titulo, perfil, URL ou token.
 #include "senseacao.h"
+#include "recomenda.h"  // NV_AUT_TAM
 #include "senseoverlay.h"
 #include "farolescolha.h"
 // O motor da escolha guiada e opcional no link (suites de teste do Sense).
@@ -331,7 +332,7 @@ struct SenseJob {
   uint64_t    sessao;
   char        frase[SENSE_FRASE_MAX];
   char        url[512];
-  char        aut[2048];
+  char        aut[NV_AUT_TAM];
   char        via[128];
   char        perfil[64];
   char        idioma[16];
@@ -946,6 +947,12 @@ static int tituloTodoDito(const char *nt, char tokens[][32], int nTok) {
   }
   return n > 0;
 }
+// Filme começado só precisa do que falta. A partir de 90% ele conta como visto.
+static int minutosParaTerminar(const CatItem *ci) {
+  if (!ci) return 0;
+  if (!tipoSerie(ci->tipo) && ci->progresso > 0 && ci->progresso < 90 && ci->restanteMin > 0) return ci->restanteMin;
+  return farolacha_minutos_meta ? farolacha_minutos_meta(ci->meta) : 0;
+}
 static int ehPedidoVago(const char *norm);
 static void canonFraseBusca(const char *in, char *out, size_t cap);
 static int buscarNoCatalogoModo(const char *consulta, int maxTitulos, int soTipoFilme,
@@ -955,6 +962,7 @@ static int buscarNoCatalogoModo(const char *consulta, int maxTitulos, int soTipo
   int nTok = 0, totalCat, got = 0;
   int bestIdx[64];
   int bestScore[64];
+  int bestNome[64];   /* pontos de nome, sem as palavras de genero */
   int nBest = 0;
   SensePoliticaSnap pSnap;
   int temPol = 0, usaSofaOrd = 0;
@@ -1032,6 +1040,7 @@ static int buscarNoCatalogoModo(const char *consulta, int maxTitulos, int soTipo
     const CatItem *ci = cat_item(i);
     char nt[180], ntCan[180], ng[180], nd[140];
     int score = 0;
+    int ptPedido = 0;
     int dup = 0;
 
     if (!ci || !ci->imdb[0] || !ci->titulo[0]) continue;
@@ -1059,7 +1068,7 @@ static int buscarNoCatalogoModo(const char *consulta, int maxTitulos, int soTipo
       /* Genero dito vale sozinho. O resto da frase precisa ser nome: a maioria das
          palavras no titulo ou na direcao, ou o titulo inteiro na frase. Uma palavra
          solta em comum («final», «que») nao e resposta. */
-      int nNome = 0, nAchou = 0, ptNome = 0;
+      int nNome = 0, nAchou = 0, ptNome = 0, ptSoNome = 0;
       for (int t = 0; t < nTok; t++) {
         const char *gAlias = mapearGeneroAlias(tokens[t]);
         int noTitulo = palavraEm(nt, tokens[t]), naDirecao = palavraEm(nd, tokens[t]);
@@ -1072,10 +1081,13 @@ static int buscarNoCatalogoModo(const char *consulta, int maxTitulos, int soTipo
         if (noGenero) score += 20;
         if (!gAlias && !noGenero) { nNome++; nAchou += noTitulo || naDirecao; }
         ptNome += (noTitulo ? 30 : 0) + (naDirecao ? 15 : 0);
+        if (!gAlias && !noGenero) ptSoNome += (noTitulo ? 30 : 0) + (naDirecao ? 15 : 0);
       }
       if (ptNome && (score > 0 || !nNome || 2 * nAchou > nNome || tituloExato ||
-                     (modoComparacao && nAchou > 0) || tituloTodoDito(nt, tokens, nTok)))
+                     (modoComparacao && nAchou > 0) || tituloTodoDito(nt, tokens, nTok))) {
         score += ptNome;
+        ptPedido = ptSoNome;
+      }
       if (score > 0) {
         if (tituloExato) score += 32;
         if (ci->nota >= 70) score += 3;
@@ -1086,7 +1098,7 @@ static int buscarNoCatalogoModo(const char *consulta, int maxTitulos, int soTipo
       score += sensepolitica_bonus(&pSnap.pol, ci);
 
     if (buscaLimiteMin > 0) {
-      int mins = farolacha_minutos_meta ? farolacha_minutos_meta(ci->meta) : 0;
+      int mins = minutosParaTerminar(ci);
       if (mins > buscaLimiteMin) continue;
       if (mins > 0) score += 40;
     }
@@ -1105,6 +1117,7 @@ static int buscarNoCatalogoModo(const char *consulta, int maxTitulos, int soTipo
     if (nBest < cap) {
       bestIdx[nBest] = i;
       bestScore[nBest] = score;
+      bestNome[nBest] = ptPedido;
       nBest++;
     } else {
       int minPos = 0;
@@ -1113,6 +1126,7 @@ static int buscarNoCatalogoModo(const char *consulta, int maxTitulos, int soTipo
       if (score > bestScore[minPos]) {
         bestIdx[minPos] = i;
         bestScore[minPos] = score;
+        bestNome[minPos] = ptPedido;
       }
     }
   }
@@ -1120,9 +1134,9 @@ static int buscarNoCatalogoModo(const char *consulta, int maxTitulos, int soTipo
   for (int a = 0; a < nBest; a++) {
     for (int b = a + 1; b < nBest; b++) {
       if (bestScore[b] > bestScore[a]) {
-        int ti = bestIdx[a], ts = bestScore[a];
-        bestIdx[a] = bestIdx[b]; bestScore[a] = bestScore[b];
-        bestIdx[b] = ti; bestScore[b] = ts;
+        int ti = bestIdx[a], ts = bestScore[a], tn = bestNome[a];
+        bestIdx[a] = bestIdx[b]; bestScore[a] = bestScore[b]; bestNome[a] = bestNome[b];
+        bestIdx[b] = ti; bestScore[b] = ts; bestNome[b] = tn;
       }
     }
   }
@@ -1135,6 +1149,12 @@ static int buscarNoCatalogoModo(const char *consulta, int maxTitulos, int soTipo
       idxs[k] = k;
     }
     sensepolitica_ordenar_sofa(&pSnap.pol, ptrs, idxs, nOrd);
+    /* O gosto do grupo so desempata quem atende igual ao nome pedido. */
+    for (int k = 1; k < nOrd; k++) {
+      int v = idxs[k], j = k;
+      for (; j > 0 && bestNome[idxs[j - 1]] < bestNome[v]; j--) idxs[j] = idxs[j - 1];
+      idxs[j] = v;
+    }
     for (int k = 0; k < nOrd; k++) tmp[k] = bestIdx[idxs[k]];
     for (int k = 0; k < nOrd; k++) bestIdx[k] = tmp[k];
   }
@@ -3235,7 +3255,7 @@ static int resolverJanela(const char *norm, int soFilme, int soSerie, SenseRespo
   buscaLimiteMin = 0;
   for (int i = 0; i < n; i++) {
     const CatItem *ci = b->titulos[i].catIndice >= 0 ? cat_item(b->titulos[i].catIndice) : NULL;
-    int min = minutosDoItem(ci);
+    int min = minutosParaTerminar(ci);
     struct tm tt;
     if (min > 0 && min <= jan && horaLocal(agora + (time_t)min * 60, &tt)) {
       char f[16];
@@ -3244,7 +3264,7 @@ static int resolverJanela(const char *norm, int soFilme, int soSerie, SenseRespo
       snprintf(mv.motivo, sizeof mv.motivo, txtLoc("%d min · termina às %s"), min, f);
       if (tipoSerie(mv.tipo)) soFilmes = 0;
       { int p = nc++;   /* HIAFt: do que termina antes para o que termina depois */
-        while (p > 0 && minutosDoItem(cat_item(b->titulos[p - 1].catIndice)) > min) p--;
+        while (p > 0 && minutosParaTerminar(cat_item(b->titulos[p - 1].catIndice)) > min) p--;
         memmove(&b->titulos[p + 1], &b->titulos[p], sizeof mv * (size_t)(i - p));
         b->titulos[p] = mv; }
     } else copiarTxt(b->titulos[i].motivo, sizeof b->titulos[i].motivo, txtLoc("Sem duração"));
@@ -5095,7 +5115,7 @@ static void *executarAssistente(void *u) {
     executarByokWorker(j, &cancelado, &okServ, &parsed);
   } else {
     if (!cancelado && j->url[0] && j->consentiu && !j->infantil) {
-      char aut[2048] = "", via[128] = "", prof[64] = "";
+      char aut[NV_AUT_TAM] = "", via[128] = "", prof[64] = "";
       int temAuth = 0;
       if (recomenda_cabecalhos) {
         RedePararEstado prev = rede_parar_trocar(jobParar, j);

@@ -421,6 +421,8 @@ NAO_E_TELA = ("printf", "fprintf", "puts", "fputs", "perror", "marco",
               "curl_", "SDL_Log",
               # motivo de log da fonte guardada (fontevolta.h): nunca tela
               "fontevolta_", "addons_buscar", "cat_indice_por",
+              # qualadapt.c/qualmenor.c: log [qualidade] do prototipo, nunca tela.
+              "qualRegistrar(", "QUAL_LOG(",
               # video_tpk.c: motivo so vai para o log [mkvfix] (#638)
               "mfLigar",
               # JNI method names (miniatura_android.c "tela"), never UI copy.
@@ -1065,6 +1067,21 @@ IGNORAR = {
 # Exceções por arquivo, conferidas no consumidor de cada literal. Palavras
 # comuns do parser podem ser texto de UI em outros pontos do app.
 IGNORAR_POR_ARQUIVO = {
+    # EDICOES reconhece "sem cortes" e "Versão do Diretor" no nome do arquivo.
+    # Os termos só participam da comparação; o nome canônico da edição é outro
+    # campo da linha ("Uncut", "Director's Cut").
+    "src/streams.c": {"sem", "versão", "versÃo", "versión", "versiÓn",
+                      "do diretor", "do realizador", "de cinema"},
+    # comentario() compara estes termos com o nome da faixa de áudio para
+    # desempatar a escolha automática. Nunca são desenhados.
+    "src/audioescolha.c": {"sem", "comentÁrio", "comentÁrios"},
+    # Campo "erro" da rota de tradução e formato persistido de consentimento.
+    # São dados de protocolo. O texto exibido na TV passa por i18n normalmente.
+    "src/ialegenda.c": {"ia sem configuracao"},
+    "src/farolconsent.c": {
+        "FC_CONSENT 2\nconta=%16llx\nprovedor=%16llx\nestado=%1d%n",
+        "FC_CONSENT 2\nconta=%016llx\nprovedor=%016llx\nestado=%d\n",
+    },
     # NV_PLAYER_DEBUG: escolhas da compilacao de teste do player, fora das versoes publicas.
     "src/player.c": {"Desenho dos botões", "Véu do player"},
     "src/player_osd_novo.inc": {"Botão com nome", "Material da Ilha", "Sem caixa", "Vidro com brilho"},

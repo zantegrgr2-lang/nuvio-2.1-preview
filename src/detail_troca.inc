@@ -106,14 +106,14 @@ static inline float cbTextoVivo(CbTxt *v, TxtEstilo est, const char *s, unsigned
     TxtLinha l;
     if (!v->s[k][0] || (k && ak <= 0.002f)) continue;
     l = linhaTinta(est, v->s[k], cor, larg);
-    if (ak > 0.002f) linhaPintar(l, cor, dir ? x - (float)l.w : x, y, ak);
+    if (ak > 0.002f) linhaPintar(l, cor, dir ? x - (float)l.w : x, y - txt_degrau_sobe(est), ak);
     if (!k) w = (float)l.w;
   }
   return w;
 }
 static inline unsigned cbAlfa(unsigned c, float a) {
   unsigned al = (unsigned)((float)(c & 255u) * anim_clamp(a, 0, 1) + 0.5f);
-  return (c & 0xFFFFFF00u) | al;
+  return (c & NV_C_CORRIDA_C_FFFFFF_00) | al;
 }
 static inline unsigned cbRgb(const float *c, float a) {
   return ((unsigned)(c[0] * 255.0f + 0.5f) << 24) | ((unsigned)(c[1] * 255.0f + 0.5f) << 16) |
@@ -124,9 +124,11 @@ static inline unsigned cbRgb(const float *c, float a) {
 static inline const Acetinado *cbAcet(void) {
   static Acetinado m;
   static float de[3] = { -1, -1, -1 };
+  static int receita = -1;
   float c[3];
+  int viva = ajustes_cor_receita();
   ajustes_acento(&c[0], &c[1], &c[2]);
-  if (memcmp(c, de, sizeof c)) { m = acetinado(c[0], c[1], c[2], tintafoco_contraste(0xFFFFFFFFu) < 2.6f); memcpy(de, c, sizeof c); }
+  if (memcmp(c, de, sizeof c) || viva != receita) { m = acetinado(c[0], c[1], c[2], tintafoco_contraste(NV_C_AC_BRANCO) < 2.6f, viva); memcpy(de, c, sizeof c); receita = viva; }
   return &m;
 }
 // A letra acompanha o material: branca no forte, escura no claro. Vira no meio.
@@ -215,14 +217,14 @@ static inline float bt_larg(const char *ico, const char *rot, const char *cont, 
   if (cont && cont[0]) w += (g ? 9.0f : 7.0f) + (float)txt_largura(TXT_CB_19M, cont);
   return w;
 }
-// Sobe 2,5 px e chega 9 px do lado da seta, na horizontal ou na vertical.
+// Gesto parado: sem subida nem passo de 9 px; so a escala (cartaz 1,08 / rosto 1,16).
 static inline void bt_pose(GfxRect r, const BtMola *m, float s, float k) {
-  float l = m->alvo && !anim_politica_reduzida ? bt_lado * k : 0.0f;
-  gfx_transformar_sobre(r.x + r.w * 0.5f, r.y + r.h * 0.5f, s, bt_setaV ? 0.0f : l, anim_politica_reduzida ? 0.0f : (bt_setaV ? l : 0.0f) - MOVF_SOBE_PX * m->x);
+  (void)m; (void)k;
+  gfx_transformar_sobre(r.x + r.w * 0.5f, r.y + r.h * 0.5f, s, 0.0f, 0.0f);
 }
 // O FOCO DE UMA IMAGEM (cartaz, cena, rosto, marca): a mesma pose e a mesma sombra do botao.
-// Desenhe a imagem entre bt_ergue e bt_fio, e feche com bt_fim. `escala`: MOVF_BOTAO para
-// cartaz e cena, MOVF_FOCO_ROSTO para rosto.
+// Desenhe a imagem entre bt_ergue e bt_fio, e feche com bt_fim. `escala`: MOVF_CARTAZ para
+// cartaz em pe, MOVF_BOTAO para cena, MOVF_FOCO_ROSTO para rosto.
 static inline BtAntes bt_ergue(GfxRect r, float raio, float f, float escala, float a) {
   const BtMola *m = bt_mola(f);
   BtAntes ant = { gfx_transforma_ler(), gfx_cascata_grupo(r.y) };
@@ -242,24 +244,32 @@ static inline BtAntes bt_fundo(GfxRect r, float raio, float sel, float f, int mo
   float g = r.w > r.h * 1.3f ? MOVF_BOTAO : MOVF_CIRCULO, s, k = anim_clamp(f, 0.0f, 1.0f);
   { float cap = modo & BT_LARGA ? r.w * 0.02f : r.h >= 50.0f ? 10.0f : 6.0f;   // o largo cresce 5 px (ou 3, no fino) de cada lado: o vao da linha fica
     if (g * r.w - r.w > cap) g = 1.0f + cap / r.w; }
-  s = anim_politica_reduzida ? 1.0f : 1.0f + (g - 1.0f) * m->x;
+  s = anim_politica_reduzida || movfoco_calmo ? 1.0f : 1.0f + (g - 1.0f) * m->x;
   if (m->alvo && !anim_politica_reduzida) s *= 1.0f - (1.0f - MOVF_TOQUE) * bt_toque;
-  if (fabsf(s - 1.0f) > 0.0005f || m->alvo) bt_pose(r, m, s, k);
+  // botao parado (movfoco_calmo): so o OK afunda; nada de salto nem de subida
+  if (movfoco_calmo) { if (fabsf(s - 1.0f) > 0.0005f) gfx_transformar_sobre(r.x + r.w * 0.5f, r.y + r.h * 0.5f, s, 0.0f, 0.0f); }
+  else if (fabsf(s - 1.0f) > 0.0005f || m->alvo) bt_pose(r, m, s, k);
   if (a <= 0.002f) return ant;
-  if (k < 0.996f) {
+  if (k < 0.996f || !ajustes_foco_branco()) {
     static const float FUMO[3] = { 0.02f, 0.024f, 0.03f };   // escurece a arte sob o vidro
-    float q = 1.0f - k * k;
+    float q = ajustes_foco_branco() ? 1.0f - k * k : 1.0f;
     if (modo & BT_ABA) { if (sel > 0.004f) { gfx_cor(r, raio / r.h, 1, 1, 1, 0.15f * a * sel * q); } }
     else if (modo & BT_ILHA) gfx_cor(r, raio / r.h, 1, 1, 1, (0.08f + 0.12f * sel) * a * q);
     else { gfx_cor(r, raio / r.h, FUMO[0], FUMO[1], FUMO[2], 0.30f * a * q); gfx_cor(r, raio / r.h, 1, 1, 1, (0.10f + 0.10f * sel) * a * q); }
   }
-  if (modo & BT_ILHA) {
+  if (!ajustes_foco_branco()) {
+    if (k > 0.004f) {
+      GfxRect dr = { r.x - 4.0f * k, r.y - 4.0f * k, r.w + 8.0f * k, r.h + 8.0f * k };
+      gfx_cor(dr, fminf((raio + 4.0f * k) / dr.h, 0.5f), 1, 1, 1, 0.17f * k * a);
+    }
+  } else if (modo & BT_ILHA) {
     if (k > 0.004f) { gfx_sombra_caixa(r, raio, 0, 8, 22, movfoco_cor(0, 0, 0, 0.30f * k * a)); movfoco_volume_raio(r, raio, 0.975f, 0.98f, 0.985f, m->idade, k * a); }
   } else if (!(modo & BT_ABA) || k > 0.004f) movfoco_acetinado(r, m->idade, k, (modo & BT_ABA) ? k * a : a);
   return ant;
 }
 static inline void bt_fim(BtAntes ant) { gfx_transforma_por(ant.tr); gfx_cascata_grupo(ant.casc); }
 static inline unsigned bt_tinta(float f, int modo, float repouso) {
+  if (!ajustes_foco_branco()) return movfoco_cor(0.953f, 0.949f, 0.937f, repouso + (1.0f - repouso) * anim_clamp(f, 0, 1));
   if (modo & BT_ILHA) {
     float q = anim_suave(anim_clamp(f * 1.4f - 0.2f, 0, 1));
     return movfoco_cor(anim_mistura(0.953f, 0.07f, q), anim_mistura(0.949f, 0.075f, q), anim_mistura(0.937f, 0.086f, q), repouso + (1.0f - repouso) * q);
@@ -289,8 +299,8 @@ static inline float bt(float x, float y, float h, const char *ico, const char *r
     float th = g ? 27.0f : 24.0f;
     tx = x + (ico ? (g ? 54.0f : 43.0f) : g ? 26.0f : 18.0f);
     if (v) cbTextoVivo(v, bt_estilo(h), rot, tinta, tx, y + (h - th) * 0.5f, 0.0f, 0, a);
-    else linhaPintar(linhaTinta(bt_estilo(h), rot, tinta, 0.0f), tinta, tx, y + (h - th) * 0.5f, a);
-    if (cont && cont[0]) linhaPintar(linhaTinta(TXT_CB_19M, cont, tinta, 0.0f), tinta, x + w - (g ? 26.0f : 18.0f) - (float)txt_largura(TXT_CB_19M, cont), y + (h - 23.0f) * 0.5f + 0.5f, a * 0.62f);
+    else linhaPintar(linhaTinta(bt_estilo(h), rot, tinta, 0.0f), tinta, tx, y + (h - th) * 0.5f - txt_degrau_sobe(bt_estilo(h)), a);
+    if (cont && cont[0]) linhaPintar(linhaTinta(TXT_CB_19M, cont, tinta, 0.0f), tinta, x + w - (g ? 26.0f : 18.0f) - (float)txt_largura(TXT_CB_19M, cont), y + (h - 23.0f) * 0.5f + 0.5f - txt_degrau_sobe(TXT_CB_19M), a * 0.62f);
   }
   bt_fim(ant);
   return w;
@@ -303,7 +313,7 @@ static inline float btSeta(float x, float y, const char *rot, float f, float a) 
   BtAntes ant;
   if (a <= 0.002f) return w;
   ant = bt_fundo((GfxRect){ x, y, w, BT_ACAO }, BT_ACAO * 0.5f, 0, f, BT_PAGINA, a);
-  linhaPintar(linhaTinta(TXT_CB_22B, rot, t, 0.0f), t, x + 26.0f, y + 14.5f, a);
+  linhaPintar(linhaTinta(TXT_CB_22B, rot, t, 0.0f), t, x + 26.0f, y + 14.5f - txt_degrau_sobe(TXT_CB_22B), a);
   gfx_icone((GfxRect){ x + w - 40.0f, y + 17.0f, 22.0f, 22.0f }, "aj_chevron-right", GFX_TOK_RGB(t), GFX_TOK_A(t) * a);
   bt_fim(ant);
   return w;

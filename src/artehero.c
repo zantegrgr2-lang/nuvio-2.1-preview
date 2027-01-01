@@ -189,6 +189,18 @@ const char *artehero_url_episodio(const CatItem *item) {
   return fixar(buf, buf);
 }
 
+// IDIOMA NA URL VIRTUAL DO TMDB: ela e a chave do disco e da memoria, e sem o
+// idioma a troca continuava mostrando a arte do anterior. "/pt", "/ja"...;
+// ingles (ou sem resposta) fica "", a url de sempre. A definicao de verdade
+// esta em descoberta.c; a fraca deixa este modulo compilar sozinho.
+__attribute__((weak)) const char *desc_tmdb_idioma(void) { return ""; }
+static const char *idiomaArte(char *buf, size_t n) {
+  const char *i = desc_tmdb_idioma();
+  buf[0] = 0;
+  if (i[0] && i[1] && strncmp(i, "en", 2)) snprintf(buf, n, "/%.2s", i);
+  return buf;
+}
+
 static const char *tmdbReserva(const CatItem *item, int logo) {
   char tmp[512];
   long id = item->tmdb;
@@ -201,6 +213,8 @@ static const char *tmdbReserva(const CatItem *item, int logo) {
     size_t len = strlen(tmp);
     snprintf(tmp + len, sizeof tmp - len, "/%c%ld", !strcmp(item->tipo, "series") ? 't' : 'm', id);
   }
+  { size_t len = strlen(tmp); char ling[4];
+    snprintf(tmp + len, sizeof tmp - len, "%s", idiomaArte(ling, sizeof ling)); }
   return falhou(tmp) ? NULL : fixar(tmp, tmp);
 }
 
@@ -341,18 +355,22 @@ static const char *tamTmdb(int grande) {
 }
 
 // "/m278" ou "/t1399" quando o item ja sabe o id do TMDB (moviedb_id do
-// Cinemeta): o resolvedor pula o /find. "" quando nao sabe.
+// Cinemeta): o resolvedor pula o /find. Depois vem o idioma (idiomaArte).
 static const char *sufixoTmdb(const CatItem *item, char *buf, size_t n) {
+  char ling[4];
+  size_t len;
   buf[0] = 0;
   if (item->tmdb > 0 && item->tipo[0])
     snprintf(buf, n, "/%c%ld", ehSerie(item) ? 't' : 'm', item->tmdb);
+  len = strlen(buf);
+  snprintf(buf + len, n - len, "%s", idiomaArte(ling, sizeof ling));
   return buf;
 }
 
 static const char *urlDaFonte(const CatItem *item, int fonte, int grande,
                               char *saida, size_t tam) {
   const char *b = NULL;
-  char id[32], suf[24];
+  char id[32], suf[32];
   int temTt;
   if (!item) return NULL;
   temTt = !strncmp(item->imdb, "tt", 2);
@@ -761,13 +779,16 @@ typedef struct {
   char imdb[sizeof(((CatItem *)0)->imdb)];
   char tipo[sizeof(((CatItem *)0)->tipo)];
   char url[512];
+  char idioma[4];   // trocar o idioma refaz a escolha, mesmo no mesmo titulo
   int ativo;
 } LogoSessao;
 
 static LogoSessao logoSessao;
 
 static int logo_sessao_mesma(const CatItem *item) {
+  char ling[4];
   return item && item->imdb[0] && logoSessao.ativo &&
+         !strcmp(logoSessao.idioma, idiomaArte(ling, sizeof ling)) &&
          !strcmp(logoSessao.imdb, item->imdb) &&
          !strcmp(logoSessao.tipo, item->tipo);
 }
@@ -791,6 +812,7 @@ void artehero_logo_sessao_iniciar(const CatItem *item) {
     logoSessao.ativo = 1;
     snprintf(logoSessao.imdb, sizeof logoSessao.imdb, "%s", item->imdb);
     snprintf(logoSessao.tipo, sizeof logoSessao.tipo, "%s", item->tipo);
+    idiomaArte(logoSessao.idioma, sizeof logoSessao.idioma);
   }
   if (!logoSessao.url[0] && item->logo[0]) {
     url = artehero_url_logo(item->logo);
@@ -830,6 +852,7 @@ const char *artehero_logo_sessao_observar(const CatItem *item) {
     logoSessao.ativo = 1;
     snprintf(logoSessao.imdb, sizeof logoSessao.imdb, "%s", item->imdb);
     snprintf(logoSessao.tipo, sizeof logoSessao.tipo, "%s", item->tipo);
+    idiomaArte(logoSessao.idioma, sizeof logoSessao.idioma);
   }
   if (logoSessao.url[0] && !falhou(logoSessao.url)) return logoSessao.url;
   logoSessao.url[0] = 0;
@@ -842,18 +865,21 @@ const char *artehero_logo_sessao_observar(const CatItem *item) {
 // outros, e qualquer deles pode ser o da sessao quando o aviso chega: ficam os
 // ultimos.
 #define LOGO_LOC_N 40
-static struct { char imdb[sizeof(((CatItem *)0)->imdb)]; char logo[sizeof(((CatItem *)0)->logo)]; }
+static struct { char imdb[sizeof(((CatItem *)0)->imdb)]; char tipo[sizeof(((CatItem *)0)->tipo)];
+                char logo[sizeof(((CatItem *)0)->logo)]; }
   logoLoc[LOGO_LOC_N];
 static int logoLocProx, logoLocHa;
 static pthread_mutex_t logoLocTrava = PTHREAD_MUTEX_INITIALIZER;
 
-void artehero_logo_sessao_localizado(const char *imdb, const char *logo) {
+void artehero_logo_sessao_localizado(const char *imdb, const char *tipo, const char *logo) {
   int i;
-  if (!imdb || !imdb[0] || !logo || !logo[0]) return;
+  if (!imdb || !imdb[0] || !tipo || !tipo[0] || !logo || !logo[0]) return;
   pthread_mutex_lock(&logoLocTrava);
-  for (i = 0; i < LOGO_LOC_N && strcmp(logoLoc[i].imdb, imdb); i++) ;
+  for (i = 0; i < LOGO_LOC_N &&
+       (strcmp(logoLoc[i].imdb, imdb) || strcmp(logoLoc[i].tipo, tipo)); i++) ;
   if (i == LOGO_LOC_N) { i = logoLocProx; logoLocProx = (logoLocProx + 1) % LOGO_LOC_N; }
   snprintf(logoLoc[i].imdb, sizeof logoLoc[i].imdb, "%s", imdb);
+  snprintf(logoLoc[i].tipo, sizeof logoLoc[i].tipo, "%s", tipo);
   snprintf(logoLoc[i].logo, sizeof logoLoc[i].logo, "%s", logo);
   __atomic_store_n(&logoLocHa, 1, __ATOMIC_RELEASE);
   pthread_mutex_unlock(&logoLocTrava);
@@ -867,7 +893,8 @@ const char *artehero_logo_sessao_troca(const CatItem *item) {
   // So o logo que o item mostra agora: o catalogo pode ter mudado depois do aviso.
   pthread_mutex_lock(&logoLocTrava);
   for (i = 0; i < LOGO_LOC_N && !meu; i++)
-    meu = !strcmp(logoLoc[i].imdb, item->imdb) && !strcmp(logoLoc[i].logo, item->logo);
+    meu = !strcmp(logoLoc[i].imdb, item->imdb) && !strcmp(logoLoc[i].tipo, item->tipo) &&
+          !strcmp(logoLoc[i].logo, item->logo);
   pthread_mutex_unlock(&logoLocTrava);
   if (!meu) return NULL;
   url = artehero_url_logo(item->logo);

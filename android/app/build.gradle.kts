@@ -57,6 +57,7 @@ android {
                 arguments += listOf(
                     "-DNV_APK_LITE=${if (lite) "ON" else "OFF"}",
                     "-DNV_PLAYER_DEBUG=${if (playerTeste) "ON" else "OFF"}",
+                    "-DNV_LAB_FUSAO_CUSTO=${if ((findProperty("nuvio.fusaoCusto") as String?) == "1") "ON" else "OFF"}",
                     "-DANDROID_STL=c++_static",  // hidapi do SDL (hid.cpp) e C++
                     "-DNUVIO_RAIZ=$raiz",
                     "-DNUVIO_SDL_SRC=$sdlSrc",
@@ -66,6 +67,7 @@ android {
                     "-DNUVIO_RUST_MKVCORE=${(findProperty("nuvio.rustMkvcore") as String?) ?: ""}",
                     "-DNUVIO_LIBASS=${(findProperty("nuvio.libass") as String?) ?: ""}",
                     "-DNV_ANDROID_AUDIO_DELAY_EXPERIMENT=${if ((findProperty("nuvio.audioDelayExperiment") as String?) == "0") "OFF" else "ON"}",
+                    "-DNV_QUALIDADE_ADAPTAVEL=${(findProperty("nuvio.qualidadeAdaptavel") as String?)?.toIntOrNull()?.coerceIn(0, 2) ?: 0}",
                     // FFmpeg so das miniaturas (tools/android/ffmpeg-miniaturas.sh); sem a pasta, a rota de CPU fica de fora
                     "-DNUVIO_MINI_FFMPEG=${(findProperty("nuvio.miniFfmpeg") as String?)
                         ?: File(System.getProperty("user.home"), ".cache/nuvio-android/mini-ffmpeg").takeIf { it.isDirectory }?.path?.replace('\\', '/') ?: ""}",
@@ -95,14 +97,7 @@ android {
     // Assinatura de release so existe com keystore no ambiente; sem ela o
     // assembleRelease nem e chamado (tools/android.sh).
     val ks = System.getenv("NUVIO_KEYSTORE")
-    val dks = System.getenv("NUVIO_DEBUG_KEYSTORE")   // fixed debug key (CI), as in our betas
     signingConfigs {
-        if (dks != null) getByName("debug") {
-            storeFile = file(dks)
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
         if (ks != null) create("release") {
             storeFile = file(ks)
             storePassword = System.getenv("NUVIO_KEYSTORE_PASS")
@@ -114,10 +109,10 @@ android {
         debug {
             // Nunca substituir a instalacao de producao durante diagnosticos.
             // -Pnuvio.sufixo=nome (ou -Pnuvio.playerTeste=1) instala ao lado das outras copias de teste.
-            val sufixo = (findProperty("nuvio.sufixo") as String?) ?: if (playerTeste) "playerteste" else "preview21"
+            val sufixo = (findProperty("nuvio.sufixo") as String?) ?: if (playerTeste) "playerteste" else "strictdebug"
             applicationIdSuffix = ".$sufixo"
             versionNameSuffix = "-$sufixo"
-            if (sufixo != "strictdebug") manifestPlaceholders["rotulo"] = if (playerTeste) "Nuvio Player teste" else "@string/app_name"
+            if (sufixo != "strictdebug") manifestPlaceholders["rotulo"] = if (playerTeste) "Nuvio Player teste" else "Nuvio $sufixo"
         }
         release {
             isMinifyEnabled = false
@@ -232,6 +227,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.tvprovider:tvprovider:1.0.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
     // Audio sync tests ported from NuvioTV-Reshaped use kotlin.test (on JUnit 4).
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit:2.0.21")
 }

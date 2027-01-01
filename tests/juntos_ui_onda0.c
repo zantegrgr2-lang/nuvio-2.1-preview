@@ -60,6 +60,7 @@ float gfx_escala(void) { return 1.0f; }
 float gfx_escala_entrar(void) { return 1.0f; }
 void gfx_escala_sair(float e) { (void)e; }
 float gfx_escala_ui(void) { return 1.0f; }
+float gfx_escala_txt(void) { return 1.0f; }
 void gfx_transformar(float x, float y, float s, float dx, float dy) { (void)x; (void)y; (void)s; (void)dx; (void)dy; }
 void gfx_sem_transformar(void) {}
 GfxRecorteAnt gfx_recorte_dentro(float x, float y, float w, float h) {
@@ -318,8 +319,9 @@ void juntos_recusar(const char *id) { (void)id; }
 void juntos_silenciar(const char *de) { (void)de; }
 int juntos_aguarda_fonte(void) { return fakeAguardaFonte; }
 int juntos_ao_alternar(int t) { (void)t; return 1; }
-void juntos_escolher_titulo(const char *id, int t, int e, const char *tit, const char *pos) {
+int juntos_escolher_titulo(const char *id, int t, int e, const char *tit, const char *pos) {
   (void)id; (void)t; (void)e; (void)tit; (void)pos;
+  return 0;
 }
 int juntos_banner(void) { return 1; }
 

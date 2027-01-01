@@ -862,6 +862,7 @@ int juntosui_suprime_plrilha_player(void);
 #include "../src/player.c"
 
 /* Spies F10 */
+void pontofalas_cancelar(PontoFalas *pf) { (void)pf; }   // ponto pela legenda: desligado aqui
 static int p_noPlayer = 1;
 static int p_n05Ativo = 1;
 static uint64_t p_n05Seg = 18u;
@@ -1020,6 +1021,9 @@ int xtream_url_limitada(const char *u) { (void)u; return 0; }
 float gfx_escala_entrar(void) { return 1.0f; }
 void gfx_escala_sair(float e) { (void)e; }
 float gfx_escala_ui(void) { return 1.0f; }
+float gfx_escala(void) { return 1.0f; }
+float gfx_escala_txt(void) { return 1.0f; }
+float gfx_escala_txt_entrar(void) { return 1.0f; }
 void gfx_cor(GfxRect r, float ra, float cr, float cg, float cb, float ca) {
   (void)r; (void)ra; (void)ca;
   if (fabsf(cr - GFX_TOK_R(NV_C_FOCUS_ROW_BG)) < 0.02f &&
@@ -1114,6 +1118,8 @@ int main(void) {
 /* =========================================================================
  * MODO 3: src/travaui.c hook P-23 T41 (540,276 . 840x529, 3 acoes 66px, licenca)
  * ========================================================================= */
+float plrui_apoio(float al) { return al; }
+void plrui_sombra_texto(float x, float y, float w, float h, float a) { (void)x; (void)y; (void)w; (void)h; (void)a; }
 void plrui_folha_leitura(GfxRect r, float ra, float a) { (void)r; (void)ra; (void)a; }
 void abrecine_acordou(AbreCine *c, int carregando) { (void)c; (void)carregando; }
 void glem_aviso_curto(const char *t) { (void)t; }

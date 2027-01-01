@@ -248,6 +248,7 @@ int gfx_vidro_sem_aro = 0;
 int gfx_vidro_camada;
 void gfx_material_tv(GfxRect r, float raio, int papel, float a) { (void)r; (void)raio; (void)papel; (void)a; }
 float gfx_escala_ui(void) { return 1.0f; }
+float gfx_escala_txt(void) { return 1.0f; }
 const char *i18n(const char *s) { return s ? s : ""; }
 int ajustes_vidro(void) { return g_vidro; }
 int ajustes_animacoes_reduzidas_usuario(void) { return g_reduzido; }
@@ -561,6 +562,7 @@ static void host_ok_curto(void *u, const SDL_Event *e) {
 static void seed_lobby_2m(F10UiCtx *ctx) {
   memset(&g_motor, 0, sizeof g_motor);
   g_motor.temSala = 1;
+  g_motor.sala.trocaManual = 1;
   snprintf(g_motor.eu, sizeof g_motor.eu, "u-eu");
   snprintf(g_motor.sala.titulo, sizeof g_motor.sala.titulo, "Ruptura");
   snprintf(g_motor.sala.ep, sizeof g_motor.sala.ep, "tt11280740:2:4");
@@ -1552,6 +1554,7 @@ static void reset_logs(void) {
 
 #include "../src/streams.c"
 #include "f10_farol_stub.h"
+#include "f10_streams_stub.h"
 #undef streamfit_agora_ms
 
 /* Implementa os weak hooks de src/streams.c para validar o caminho weak (sem stream_folha_sala_h)! */
@@ -1722,6 +1725,7 @@ float gfx_escala(void) { return 1.0f; }
 float gfx_escala_entrar(void) { return 1.0f; }
 void gfx_escala_sair(float a) { (void)a; }
 float gfx_escala_ui(void) { return 1.0f; }
+float gfx_escala_txt(void) { return 1.0f; }
 int gfx_foco_placa(GfxRect r, float raio, float foco, float a) { (void)r; (void)raio; (void)foco; (void)a; return 0; }
 void gfx_icone(GfxRect r, const char *n, float cr, float cg, float cb, float ca) { (void)r; (void)n; (void)cr; (void)cg; (void)cb; (void)ca; }
 void gfx_luz_canto(GfxRect r, float raio, float cx, float cy, float alc, float cr, float cg, float cb, float ca) {
@@ -1987,6 +1991,7 @@ static void test_l13_streams_m1d_e_weak_hooks(void) {
 }
 
 int main(void) {
+  test_f10_orientacao_vazia();
   test_l13_streams_m1d_e_weak_hooks();
   puts("ALL PASS: f10_sala_contratos (streams.c L-13 M1d)");
   return 0;

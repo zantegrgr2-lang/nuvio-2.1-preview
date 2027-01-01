@@ -45,6 +45,8 @@ def_fonte_pref = ""
 if def_fonte and "if (!travaFonte(url)) return;" in def_fonte:
     head = def_fonte.split("if (!travaFonte(url)) return;", 1)[0] + "if (!travaFonte(url)) return;\n}"
     def_fonte_pref = head.replace("void player_definir_fonte(", "static void farol_test_definir_fonte_prefixo(", 1)
+    if "erroTextoZerar();" in def_fonte_pref:   # a causa guardada nao entra aqui
+        def_fonte_pref = "static void erroTextoZerar(void) {}\n" + def_fonte_pref
 ult_erro = extract_fn(player, r"^int player_ultimo_erro_farol\(FarolErro \*out, int \*foiDebrid\) \{", "player_ultimo_erro_farol", required=False)
 ult_tent = extract_fn(player, r"^uint64_t player_ultimo_erro_tentativa\(void\) \{", "player_ultimo_erro_tentativa", required=False)
 ult_seq = extract_fn(player, r"^uint64_t player_ultimo_erro_seq\(void\) \{", "player_ultimo_erro_seq", required=False)
@@ -64,6 +66,9 @@ parts = [
     "// Gerado por tests/farol_resolver.sh a partir de src/player.c e src/app.c.",
     "#define FAROL_BRIDGE_TEM_TENTATIVA 1" if ult_tent else "",
     "void ajustes_abrir_no_trakt(void);",
+    # Medicao do Play: so escreve no registro, nao entra nestes ensaios.
+    "#define player_inicio_saida(s) ((void)0)\n#define player_inicio_motivo(m) ((void)0)\n"
+    "#define player_inicio_folha() ((void)0)\n#define player_inicio_pedido(...) ((void)0)",
     "static int farolPendExec;\nstatic void farolPendCancelar(void) {}" if "farolPendCancelar" in app_abrir_titulo else "",
     sair.group(0),
     tent_ini,

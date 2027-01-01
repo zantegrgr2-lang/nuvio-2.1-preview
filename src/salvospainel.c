@@ -124,7 +124,7 @@ static int painelAmigos(void);
 #define SP_W          telefoneui_largura(MODAL21_FOLHA_LISTA_W, NV_TELA_W, NV_SP_COLUMNS)
 #define SP_Y          (painelAmigos() ? (float)NV_SP_TV_SAFE : (float)NV_SP_COLUMNS)
 #define SP_TETO_BASE  (NV_TELA_H - (float)NV_SP_TV_SAFE)
-#define SP_H_MAX      992.0f   /* D1: teto em y1032 (992) */
+#define SP_H_MAX      (992.0f + NV_TELA_H - NV_LAYOUT_REAL_H)   /* D1: teto 48 px acima do pe (992 a 100%) */
 #define SP_H_MIN      280.0f
 #define SP_H          SP_H_MAX
 #define SP_RAIO       ((float)NV_R_PANEL_LG)   /* pranchas de 22/12: $r-panel-lg (32) */
@@ -179,7 +179,7 @@ static void addTecla(SDL_Keycode k, int voltar, int repete);
 static float spAltura(void);
 static float spAlturaAlvo(void);
 static float painelAltura(void);
-static float senseFim, spFim, spAltAtual = SP_H;
+static float senseFim, spFim, spAltAtual = 992.0f;
 static int spPisoLista;
 #define SP_LISTA_BASE  (SP_Y + spAltura() - 24.0f)
 static void agBotao(GfxRect *r, const char *ic, const char *rot, float f, float a);
@@ -682,7 +682,9 @@ static float focoMemoria(void) {
 }
 // Velocidade da rolagem de 2a ordem (anim_mola2): partida macia, como na home.
 static float velY;
+static int spPreparou;      // o ultimo quadro pagou uma copia da abertura
 static Uint32 spTeclaEm;   // a ultima tecla dentro do painel
+static unsigned spTeclaGer;  // tecla que mexeu no painel sem fecha-lo
 #ifdef NV_TOUCH_UI
 static ToqueRolagem toquePainel, toquePop, toqueEditar;
 typedef struct {
@@ -3860,7 +3862,7 @@ static float tempoSense;
 // uma caixa fixa: a escuta acontece dentro da propria pilula.
 static GfxRect ilhaSense(void) {
   GfxRect r = ilha_relogio_repouso();
-  if (r.w < 8.0f) r = (GfxRect){ NV_TELA_W - REL_MARGEM_D - REL_W, REL_TOPO, REL_W, REL_H };
+  if (r.w < 8.0f) r = (GfxRect){ NV_TELA_W - REL_MARGEM_D / gfx_escala_txt() - REL_W, REL_TOPO / gfx_escala_txt(), REL_W, REL_H };
   return r;
 }
 void spainel_recolher_sense(void) {
@@ -4848,7 +4850,7 @@ static void acaoLinhaOk(void) {
     default: acaoCol = 0;
   }
 }
-void spainel_evento(const SDL_Event *e) {
+static void spainel_evento_interno(const SDL_Event *e) {
   if (!e) return;
   if (e->type == SDL_KEYDOWN) spTeclaEm = SDL_GetTicks();
   if (e->type != SDL_KEYDOWN) spainel_gesto(e);
@@ -5272,6 +5274,15 @@ void spainel_evento(const SDL_Event *e) {
   }
 }
 
+void spainel_evento(const SDL_Event *e) {
+  const int estava = aberto;
+  spainel_evento_interno(e);
+  // A tecla que FECHA nao muda a pose reaberta; contar ela invalidaria a folha
+  // em toda reabertura. Qualquer tecla que deixa a Dock aberta pode mudar foco,
+  // rolagem, aba ou conteudo, entao vale como revisao.
+  if (e && e->type == SDL_KEYDOWN && estava && aberto) spTeclaGer++;
+}
+
 void spainel_atualizar(float dt, Uint32 agora) {
   int i;
   float alvo, topo, base;
@@ -5287,6 +5298,11 @@ void spainel_atualizar(float dt, Uint32 agora) {
   }
   movAgoraAnt = agora;
   movAgoraTem = 1;
+  // O quadro que pagou a copia da Home, o desfoque ou a folha demora; a mola nao cobra essa
+  // demora, senao a forma pulava de 20 % para 50 % (C9, 25/12).
+  const float dtEntra = spPreparou ? fminf(dt, 1.0f / 60.0f) : dt;
+  if (spPreparou && passoMs > 17u) passoMs = 17u;
+  spPreparou = 0;
   movClock += passoMs;
 
   // "Abrir" das acoes em linha (D2-05): o mesmo que o OK curto no cartao.
@@ -5447,7 +5463,7 @@ void spainel_atualizar(float dt, Uint32 agora) {
     entradaP = entrada;
     entradaV = 0.0f;
   } else {
-    entradaP = mov_mola_assenta(&entradaV, entradaP, aberto ? 1.0f : 0.0f, dt, MOV_MODAL_W, MOV_MODAL_Z);
+    entradaP = mov_mola_assenta(&entradaV, entradaP, aberto ? 1.0f : 0.0f, dtEntra, MOV_MODAL_W, MOV_MODAL_Z);
     entrada = anim_clamp(entradaP, 0.0f, 1.0f);
   }
   sedaPasso(dt);
@@ -6586,6 +6602,12 @@ static float abasLarguraD1(void) {
   int n = abasD1N();
   return D1_PAD * 2.0f + (float)n * faixaMist(D1_ITEM_W, 50.0f) + (float)(n - 1) * D1_GAP;
 }
+// O simbolo do Sense fica FORA da imagem pronta da Dock (folhaPreparar): na C9
+// (Mali-G71) ele saia da pintura da folha como um quadrado cheio em 13% dos
+// preparos, e a copia repetia o defeito em toda reabertura. Ali so se guarda o
+// lugar dele, e a abertura o desenha vivo por cima da imagem.
+static int folhaPintando;
+static GfxRect folhaSense;     // na pose final, sem deslize; w = 0: sem simbolo
 static void desenhaAbas(float dx, float a, float larguraDisp) {
   static char donoFoco;
   (void)larguraDisp;
@@ -6610,7 +6632,8 @@ static void desenhaAbas(float dx, float a, float larguraDisp) {
     dkFocoSeg(p, 24.0f, fz, a);
     unsigned tinta = tintaEntre(NV_C_GLASS_FG_66, NV_C_GLASS_FG, liga);
     float py = p.y + (p.h - 21.0f) * 0.5f, ix = p.x + (p.w - 21.0f) * 0.5f;
-    if (i == SP_ABA_SENSE) senseMarca((GfxRect){ ix, py, 21.0f, 21.0f }, a);
+    if (i == SP_ABA_SENSE && folhaPintando) folhaSense = (GfxRect){ ix - dx, py, 21.0f, 21.0f };
+    else if (i == SP_ABA_SENSE) senseMarca((GfxRect){ ix, py, 21.0f, 21.0f }, a);
     else dkIconeFoco(lapis ? "aj_pencil" : iconeAba(i), ix, py, 21.0f, tinta, fz, a);
     x += p.w + D1_GAP;
   }
@@ -6786,7 +6809,7 @@ static void desenhaSemRede(float dx, float a) {
   b.x = c.x + c.w - 16.0f - b.w;
   dkBranco(c, 20.0f, 0x08, a);
   dkAroBranco(c, 20.0f, 0x14, a);
-  dkIcone("aj_cloud-off", c.x + 16.0f, c.y + 30.0f, 20.0f, NV_C_AMBER, a);
+  dkIcone("aj_cloud-off", c.x + 16.0f, c.y + 30.0f, 20.0f, NV_C_PRESSURE_WARN, a);
   if (redeBoaEm) {
     char h[16];
     struct tm tm;
@@ -7085,7 +7108,7 @@ static void desenhaSocialCab(int i, float dx, float y, float a) {
 // nao mostra nada a ninguem e nasce com o foco: OK duas vezes sem ler nao
 // publica nada. Devolve a altura ate a fila; dx == -1 so mede.
 static float socialPergunta(float dx, float y0, float a, int alcance) {
-  static const unsigned TINTA[3] = { NV_C_SENSE_BLUE, NV_C_GREEN, NV_C_AMBER };
+  static const unsigned TINTA[3] = { NV_C_SENSE_BLUE, NV_C_PRESSURE_OK, NV_C_PRESSURE_WARN };
   const char *tit = alcance ? "Quem pode ver o que você assiste?" : "Quer aparecer nas sugestões de amizade?";
   const char *txt = alcance
     ? "Até você escolher, sua atividade fica privada. Você pode mudar isso depois em “Como os outros veem você”."
@@ -7278,7 +7301,7 @@ static void desenhaAparecer(int i, float dx, float y, float alt, float a) {
                i18n(recomenda_aparecer() == REC_APARECER_SIM ? "Seu perfil aparece na busca"
                                                              : "Seu perfil não aparece na busca"), 532.0f, a);
   if (lig < 1.0f) dkFundo(t, 16.0f, NV_C_GLASS_SEG_ON, (1.0f - lig) * a);
-  dkFundo(t, 16.0f, NV_C_GREEN, lig * a);
+  dkFundo(t, 16.0f, NV_C_PRESSURE_OK, lig * a);
   dkFundo(b, 12.0f, NV_C_TEXT_PRIMARY, a);
 }
 
@@ -7897,7 +7920,7 @@ static void desenhaExcluirCat(float x0, float y, float a) {
   dkFundo(c, 22.0f, DK_COR(0x28, 0x28, 0x2B, 0xFF), a);
   dkAroBranco(c, 22.0f, 0x18, a);
   dkFundo(d, 24.0f, DK_COR(0xFF, 0x79, 0x79, 0x1C), a);
-  dkIcone("aj_trash-2", d.x + 13.0f, d.y + 13.0f, 22.0f, NV_C_STATUS_RED, a);
+  dkIcone("aj_trash-2", d.x + 13.0f, d.y + 13.0f, 22.0f, NV_C_PRESSURE_CRIT, a);
   dkTextoEm(24, 600, popTitulo, NV_C_TEXT_PRIMARY, d.x + 64.0f, d.y, 48.0f, c.w - 112.0f, a);
   dkTexto(21, 400, popSub, NV_C_GLASS_FG_66, x, y + 84.0f, 648.0f, a);
   for (int i = 0; i < 2 && i < popN; i++) {
@@ -8121,6 +8144,41 @@ static int viagemVidro;  // copia da abertura no Vidro: 1 = limpa na tela, 2 = j
 // some ou quando alguem mexe nela.
 static int fechaOk;
 void spainel_entrada_fora(void) { fechaOk = 0; }
+// A FOLHA PRONTA. Durante a abertura nada dentro do painel se mexe, mas sombra, vidro e
+// conteudo eram pintados de novo a cada quadro: 23 ms por quadro na C9 e 27 na TCL, um
+// quadro sim outro nao perdido (25/12). O painel e pintado uma vez no lugar final, direto
+// na textura, e a abertura leva so essa imagem: o deslize a carrega, e o crescer a partir da ilha
+// abre uma janela sobre ela (o conteudo aparece no lugar, como antes). Tecla, troca de aba ou outra altura no meio
+// voltam ao desenho vivo, que esta na mesma pose.
+static GfxMini folha;
+static int folhaOk, folhaUso, folhaPintando, folhaDesligada, folhaAba, folhaVid, folhasUsadas;
+static Uint32 folhaTentouEm;
+static float folhaH;
+static int folhaTelaW, folhaTelaH;
+static unsigned folhaCtx;
+static unsigned folhaRev, folhaTecla;
+static unsigned folhaRevSalvos, folhaRevCatItens, folhaRevOrg, folhaRevRet, folhaAgendaVer;
+static int folhaCatN, folhaFonte;
+// A parte central da chave: a ASSINATURA do conteudo montado (spAssinatura,
+// mais abaixo). Idioma, tema/destaque e aparencia do vidro entram separados
+// porque mudam o que se ve sem mudar o conteudo. Tempos relativos ("ha 5 min")
+// envelhecem parados: nas abas que os mostram a chave carrega o minuto —
+// Avisos nao tem horario nenhum e fica fora.
+static unsigned long long folhaAss;
+static int folhaIdioma, folhaFosco, folhaContorno, folhaTempoBalde, folhaCorViva, folhaFundoAcento;
+static int folhaFocoEstilo, folhaFocoBranco, folhaSemRede;
+static float folhaOpacidade, folhaAcentoR, folhaAcentoG, folhaAcentoB;
+static int folhaTempoBaldeAgora(void) {
+  return (aba == SP_ABA_ATIVIDADE || aba == SP_ABA_SOCIAL) ? (int)(time(NULL) / 60) : 0;
+}
+static int folhaFoco;
+static float folhaScroll;
+static Uint32 folhaQuando;
+static int fundoViajando;      // a tela tem so a copia da Home: da para pinta-la de novo
+static unsigned spFundoRev;
+void spainel_folha_teste(int ligada) { folhaDesligada = !ligada; }
+int  spainel_na_folha(void) { return folhaUso; }
+int  spainel_n_folhas(void) { return folhasUsadas; }
 static float copiaVeu(void) {
   if (copiaLimpa) return SP_VEU_SOLIDO * spVeuFator();
   return viagemVidro == 2 ? SP_VEU_VIDRO * spVeuFator() : 0.0f;
@@ -8136,6 +8194,7 @@ static const Uint32 SP_FUNDO_REFAZ_MS[] = { 400, 1500, 4000 };
 #define SP_FUNDO_FALTA_MS   150
 #define SP_FUNDO_FALTA_MAX  80     /* ~12 s de tentativas por invalidacao */
 void spainel_fundo(int podeParar, unsigned rev, void (*fundo)(void *), void *ctx) {
+  spFundoRev = rev;
   static int pronto, refeitas, faltou, tentativas, copiaPreta, prontoVidro = -1;
   static unsigned fundoGeracao;
 #ifdef NV_TOUCH_UI
@@ -8204,7 +8263,7 @@ void spainel_fundo(int podeParar, unsigned rev, void (*fundo)(void *), void *ctx
     motivo = "tempo";
   }
   if (parado && !pronto && !motivo[0]) motivo = "abertura";
-  viagemVidro = 0;
+  viagemVidro = fundoViajando = 0;
   if (!aberto || !podeParar || copiaPreta || painelAmigos()) viagemOk = 0;
   // Chegou: a copia da viagem serve como esta.
   if (parado && !pronto && viagemOk && viagemGer == gfx_snap_geracao() && viagemRev == rev && motivo[0] == 'a') {
@@ -8263,13 +8322,17 @@ void spainel_fundo(int podeParar, unsigned rev, void (*fundo)(void *), void *ctx
       viagemFaltou = tex_n_falta != faltas0;
       viagemGer = gfx_snap_geracao(); viagemRev = rev;
       vale = viagemOk = !copiaPreta;
+      spPreparou = 1;
     }
     if (vale) {
       copiaLimpa = assado;
       // Sem o desfoque desta copia na mao, ela sai limpa e desenharPainel o tira da tela.
       if (!assado) viagemVidro = blurGeracao == viagemGer && gfx_modal_blur_manter() ? 2 : 1;
       veuNoFundo = assado || viagemVidro == 2;
-      fundoCopia();
+      fundoVazado = veuNoFundo && painelMiolo(&fundoMiolo, vid, 1);
+      for (int k = 0; fundoVazado && k < foraN(&fundoMiolo); k++) { foraRecorte(&fundoMiolo, k); fundoCopia(); }
+      if (fundoVazado) foraFim(&fundoMiolo); else fundoCopia();
+      fundoViajando = 1;
       return;
     }
   }
@@ -8690,7 +8753,7 @@ static void senseDesenharAviso(GfxRect cr, int row, float a) {
   }
   else if (farolacao_rede_hdr_desligado_ativo()) snprintf(corpo, sizeof corpo, "%s", i18n("O Sense desativou o HDR. Você pode desfazer isso em Saúde da TV."));
   else snprintf(corpo, sizeof corpo, "%s", i18n("Veja os detalhes e diagnostique na Saúde."));
-  senseCaixaAviso(cr, "aj_activity", NV_C_AMBER, tit, 600, 24.0f, 0x12, a);
+  senseCaixaAviso(cr, "aj_activity", NV_C_PRESSURE_WARN, tit, 600, 24.0f, 0x12, a);
   dkBloco(21, 400, corpo, NV_C_GLASS_FG_88, cr.x + 24.0f, cr.y + 61.0f, cr.w - 48.0f, a, 2);
   { GfxRect b = { cr.x + 24.0f, cr.y + 123.0f, 0.0f, 56.0f };
     sensePilula(&b, "aj_arrow-right", i18n("Ver saúde da TV"), 600, 24.0f, senseAnimFoco(row), a); }
@@ -9126,7 +9189,7 @@ static void respLeque(GfxRect c, float a) {
       GfxRecorteAnt ant = gfx_recorte_dentro(c.x, c.y, c.w, c.h);
       const float fp[3] = { 0.0f, 0.5f, 1.0f };
       const unsigned fc[3] = { DK_COR(0x8F, 0xF0, 0xD2, 0x00), DK_COR(0x8F, 0xF0, 0xD2, 0x24), DK_COR(0x8F, 0xF0, 0xD2, 0x00) };
-      gfx_anel((GfxRect){ cx - R, cy - R, R * 2.0f, R * 2.0f }, 0.5f, 3.5f, GFX_TOK_RGB(NV_C_STATUS_GREEN), 0.8f * (1.0f - k) * a);
+      gfx_anel((GfxRect){ cx - R, cy - R, R * 2.0f, R * 2.0f }, 0.5f, 3.5f, GFX_TOK_RGB(NV_C_PRESSURE_OK), 0.8f * (1.0f - k) * a);
       if (w > 0.0f && w < 1.0f) dkDegrade((GfxRect){ c.x - 160.0f + (c.w + 160.0f) * w, c.y, 160.0f, c.h }, 0.0f, 1, 3, fp, fc, a);
       gfx_recorte_voltar(ant);
     }
@@ -9844,9 +9907,27 @@ static void painelSolido(GfxRect p, float raioPx, float a) {
 static void desenharCorpo(float xp, float x, float a, Uint32 agora);
 // O retangulo que o painel cobre por inteiro. O Vidro so e opaco com o desfoque; so com o
 // buffer em 1x ou 2x as faixas encostam sem sobra nem falta.
+static GfxRect formaMorf(float *raioPx) {
+  GfxRect o = (morfSense || aberto || !destinoOk) ? origem : destino, f;
+  float e = entradaP < 0.0f ? 0.0f : entradaP, rIni = o.h * 0.5f;
+  f.x = o.x + (SP_X - o.x) * e;  f.y = o.y + (SP_Y - o.y) * e;
+  f.w = o.w + (SP_W - o.w) * e;  f.h = o.h + (spAltura() - o.h) * e;
+  *raioPx = rIni + ((painelAmigos() ? NV_R_ISLAND : SP_RAIO) - rIni) * (e > 1.0f ? 1.0f : e);
+  return f;
+}
+static float formaAlfa(void) { return entrada > 0.08f || (pilPensa && !aberto) ? 1.0f : entrada / 0.08f; }
+static int folhaServe(void);
 static int painelMiolo(GfxRect *m, int vid, int temBlur) {
   float esc = gfx_px_por_unidade(), rec = ceilf(SP_RAIO * 0.3f) + 2.0f;
   memset(m, 0, sizeof *m);
+  if (!pisoDesligado && deIlha && folhaServe() && formaAlfa() >= 1.0f && NV_LAYOUT_REAL_W == NV_TELA_W && (esc == 1.0f || esc == 2.0f)) {
+    float r; const GfxRect f = formaMorf(&r);
+    rec = ceilf(fminf(r, f.h * 0.5f) * 0.3f) + 2.0f;
+    float x0 = ceilf(f.x) + rec, y0 = ceilf(f.y) + rec, x1 = floorf(f.x + f.w) - rec, y1 = floorf(f.y + f.h) - rec;
+    if (x1 - x0 < 64.0f || y1 - y0 < 64.0f) return 0;
+    *m = (GfxRect){ x0, y0, x1 - x0, y1 - y0 };
+    return 1;
+  }
   if (pisoDesligado || !fundoParado || entrada < 0.999f || morfOn || painelAmigos() || spAltura() < 4.0f * SP_RAIO ||
       NV_LAYOUT_REAL_W != NV_TELA_W || (esc != 1.0f && esc != 2.0f) ||
       (vid && (!temBlur || !ajustes_vidro_fosco()))) return 0;
@@ -9872,6 +9953,7 @@ static SpPiso pisoAgora(GfxRect p, float raio, float vf, int vid) {
 // copia. Um painel andando nunca copia, porque a chave muda a cada quadro; com a aba
 // ainda deslizando a copia espera, para nao custar um quadro no meio do movimento.
 static void pisoGuardar(const SpPiso *k) {
+  if (folhaPintando) return;   // a pintura da folha nao conta como quadro estavel
   int igual = !memcmp(k, &pisoAnterior, sizeof *k);
   pisoAnterior = *k;
   if (pisoDesligado || pisoSemCopia || !fundoParado || !igual || morfOn || trocaT < 1.0f || trocaX != 0.0f) return;
@@ -9887,7 +9969,7 @@ static void spSombra(GfxRect p, float raio, float a, int vid, GfxRect vazio) {
   const float dy = 20.0f, blur = 60.0f, ar = 1.5f * blur;
   float as = anim_clamp(a, 0.0f, 1.0f), esc = gfx_px_por_unidade();
   unsigned cor = (unsigned)(102.0f * as);
-  int liso = vid && vazio.w <= 0.0f && (esc == 1.0f || esc == 2.0f) && NV_LAYOUT_REAL_W == NV_TELA_W &&
+  int liso = (vid || folhaUso) && vazio.w <= 0.0f && (esc == 1.0f || esc == 2.0f) && NV_LAYOUT_REAL_W == NV_TELA_W &&
              gfx_escala() == 1.0f && p.w > 2.0f * ar + 8.0f && p.h > 2.0f * ar + 8.0f && !gfx_efeitos_minimos();
   if (liso) {
     float x0 = ceilf(p.x + ar), y0 = ceilf(p.y + dy + ar);
@@ -9895,7 +9977,7 @@ static void spSombra(GfxRect p, float raio, float a, int vid, GfxRect vazio) {
   }
   for (int k = 0; k < foraN(&vazio); k++) {
     foraRecorte(&vazio, k);
-    gfx_sombra_caixa_sob(p, raio, 0.0f, dy, blur, cor, vid ? 0.0f : a);
+    gfx_sombra_caixa_sob(p, raio, 0.0f, dy, blur, cor, vid || folhaUso ? 0.0f : a);
   }
   foraFim(&vazio);
   if (liso) gfx_cor(vazio, 0.0f, 0.0f, 0.0f, 0.0f, (float)cor / 255.0f);
@@ -9924,31 +10006,342 @@ static void sedaPasso(float dt) {
   sedaFase += sedaVel * dt;
   if (sedaFase > 6283.0f) sedaFase -= 6283.0f;
 }
+
+static void desenharPainel(Uint32 agora);
+static GfxRect folhaLugar(void) { return (GfxRect){ SP_X, SP_Y, SP_W, ceilf(spAltura()) }; }
+static int folhaCabe(void) {
+  return !folhaDesligada && !folhaPintando && aberto && !morfSense && !painelAmigos() && !pop &&
+         !(entradaP == 1.0f && entradaV == 0.0f) &&   // ate a mola parar: passando do ponto a forma ainda anda
+
+         !tecladoPara && !corpoAntTem && trocaT >= 1.0f && trocaX == 0.0f;
+}
+// A chave tem de cobrir TUDO o que a pintura le: a pose (aba, foco, rolagem,
+// altura, vidro, tecla, geracoes) e o CONTEUDO. O conteudo e o mesmo retrato
+// de listaVelha() — salvos, itens do catalogo, organizacao, continuar-retido,
+// fonte da biblioteca e contagem — mais a versao da agenda (o fio dela termina
+// depois do preparo e 'Nada previsto' congelava no lugar de 'Carregando').
+// Sem isto a folha servia a lista velha: remover/salvar com a Dock fechada,
+// progresso mudado e capa de item novo nao apareciam na reabertura.
+// ASSINATURA DO CONTEUDO MONTADO (FNV-1a). A chave da folha nao conta eventos
+// (reconstrucao na abertura, reescrita igual) nem lista gatilhos campo a
+// campo: ela resume o que a aba mostra — ids, textos, progresso, lembretes,
+// datas. Mudou o conteudo, muda a assinatura; remontou igual, fica igual.
+static unsigned long long spH1(unsigned long long h, const void *p, size_t n) {
+  const unsigned char *b = (const unsigned char *)p;
+  size_t i;
+  for (i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ULL; }
+  return h;
+}
+static unsigned long long spHs(unsigned long long h, const char *s) { return spH1(h, s, strlen(s) + 1); }
+static unsigned long long spHi(unsigned long long h, long long v) { return spH1(h, &v, sizeof v); }
+
+static unsigned long long spAssinatura(void) {
+  unsigned long long h = 1469598103934665603ULL;
+  int i;
+  h = spHi(h, aba);
+  if (aba == SP_ABA_SALVOS) {
+    h = spHi(h, nLinhas);
+    for (i = 0; i < nLinhas; i++) {
+      const SPLinha *l = &linhas[i];
+      h = spHs(h, l->id); h = spHs(h, l->titulo); h = spHs(h, l->meta);
+      h = spHi(h, l->progresso); h = spHi(h, l->temporada); h = spHi(h, l->episodio);
+      h = spHi(h, l->restanteMin); h = spHi(h, l->nota); h = spHi(h, l->ano);
+      h = spHi(h, l->tipoG); h = spHi(h, l->cat); h = spHi(h, l->serie);
+    }
+  } else if (aba == SP_ABA_AGENDA) {
+    // A virada do dia muda "Hoje"/"Amanha" sem reconstrucao nenhuma. Tem de
+    // ser o dia CIVIL do aparelho (agenda_hoje, localtime): time()/86400 e o
+    // dia UTC, que vira as 21h no Brasil — a folha servia "Amanha" quando o
+    // texto vivo ja dizia "Hoje". E de quebra respeita hojeForcado dos testes.
+    h = spHs(h, agenda_hoje());
+    h = spHi(h, nAg);
+    for (i = 0; i < nAg; i++) {
+      const AgItem *it = agItem(agIdx[i]);
+      if (!it) continue;
+      h = spHs(h, it->imdb); h = spHs(h, it->titulo); h = spHs(h, it->dataProx);
+      h = spHi(h, it->temporada); h = spHi(h, it->episodio);
+      h = spHi(h, it->lembrete); h = spHi(h, it->situacao);
+    }
+  } else if (aba == SP_ABA_AVISOS) {
+    h ^= avisos_lista_assinatura(); h *= 1099511628211ULL;
+  } else if (aba == SP_ABA_ATIVIDADE) {
+    h = spHi(h, nAtv);
+    for (i = 0; i < nAtv; i++) { h = spHs(h, atvRot[i]); h = spHi(h, atvDia[i]); }
+    h = spHi(h, (long long)socialvis_revisao());
+  } else if (aba == SP_ABA_SOCIAL) {
+    // Social nao e tipo/idx nem contagem: a linha mostra o CONTEUDO de cada
+    // item (sync troca nomes e titulos com a mesma contagem), o estado do
+    // cartao de perfil e a sessao Juntos. Entra tudo que o desenho le.
+    const JsMotor *jm = juntos_motor();
+    h = spHi(h, nSocial);
+    for (i = 0; i < nSocial; i++) { h = spHi(h, social[i].tipo); h = spHi(h, social[i].idx); }
+    h = spHi(h, nRecs);
+    for (i = 0; i < nRecs; i++) {
+      const RecItem *r = &recs[i];
+      h = spHi(h, r->id); h = spHi(h, r->criado);
+      h = spHs(h, r->de); h = spHs(h, r->deNome); h = spHs(h, r->deAvatar);
+      h = spHs(h, r->imdb); h = spHs(h, r->titulo); h = spHs(h, r->ano);
+      h = spHs(h, r->poster);
+      h = spHi(h, r->modelo); h = spHs(h, r->texto);
+      h = spHi(h, r->nota); h = spHi(h, r->visto); h = spHi(h, recVista[i]);
+      h = spHi(h, recResp[i].reacao);
+    }
+    h = spHi(h, nSugs);
+    for (i = 0; i < nSugs; i++) {
+      const RecSugestao *s = &sugs[i];
+      h = spHs(h, s->id); h = spHs(h, s->nome); h = spHs(h, s->avatar);
+      h = spHs(h, s->origem); h = spHs(h, s->viaNome); h = spHs(h, s->selo);
+    }
+    h = spHi(h, nCtts);
+    for (i = 0; i < nCtts; i++) {
+      const RecContato *c = &ctts[i];
+      h = spHs(h, c->id); h = spHs(h, c->nome); h = spHs(h, c->avatar);
+      h = spHs(h, c->origem); h = spHs(h, c->apelido); h = spHs(h, c->selo);
+      h = spHi(h, c->nIds); h = spHi(h, cttSv[i]); h = spHi(h, cttCadeia[i]);
+    }
+    h = spHi(h, nPeds);
+    for (i = 0; i < nPeds; i++) {
+      const RecPessoa *p = &peds[i];
+      h = spHs(h, p->pub); h = spHs(h, p->apelido); h = spHs(h, p->avatar);
+      h = spHs(h, p->vendo); h = spHs(h, p->nome); h = spHs(h, p->selo);
+      h = spHs(h, p->bio);
+      h = spHs(h, p->relacao); h = spHi(h, p->emComum); h = spHi(h, p->motivo);
+    }
+    // O cartao de quem eu sou: perfil publicado, apelido/bio/foto, o meu
+    // codigo, aparecer/alcance/identidade e os estados ja colhidos na
+    // reconstrucao.
+    { RecPerfil pf;
+      memset(&pf, 0, sizeof pf);
+      if (recomenda_perfil(&pf)) {
+        h = spHi(h, pf.publicado); h = spHs(h, pf.apelido); h = spHs(h, pf.bio);
+        h = spHi(h, (long long)pf.generos); h = spHi(h, pf.foto);
+        h = spHi(h, pf.recentes); h = spHi(h, pf.ativ);
+      } else h = spHi(h, -1); }
+    h = spHs(h, recomenda_meu_codigo());
+    h = spHs(h, recomenda_meu_nome());
+    { const ContaPerfil *pa = perfis_item_ativo();
+      if (pa) { h = spHs(h, pa->nome); h = spHs(h, pa->avatarUrl); h = spHs(h, pa->corHex); }
+      else h = spHi(h, -1); }
+    h = spHi(h, consentEstado); h = spHi(h, recomenda_aparecer());
+    h = spHi(h, recomenda_alcance()); h = spHi(h, identVisto);
+    h = spHi(h, bannerVisto); h = spHi(h, juntosDispVisto);
+    // A sessao Juntos em andamento: a geracao so sobe em conexao/saida, entao
+    // o retrato entra campo a campo — mesmo conjunto que desenhaSessao le:
+    // poster, episodio, estado e cada membro (id, nome, avatar, anfitriao).
+    h = spHi(h, (long long)juntos_sessao_gen());
+    h = spHs(h, juntos_titulo());
+    if (jm && jm->temSala) {
+      int km;
+      h = spHs(h, jm->sala.poster); h = spHs(h, jm->sala.ep);
+      h = spHi(h, jm->sala.rel.estado); h = spHi(h, jm->sala.n);
+      for (km = 0; km < jm->sala.n; km++) {
+        const JsMembro *mm = &jm->sala.m[km];
+        h = spHs(h, mm->id); h = spHs(h, mm->nome); h = spHs(h, mm->av);
+        h = spHi(h, mm->anf); h = spHi(h, mm->on);
+      }
+      // A posicao em segundos so entra quando o cartao a desenha (tocando ou
+      // pausado): em lobby/fim ela nao aparece e resumir o relogio aqui
+      // repintaria o painel parado 1x/s a toa. Quando aparece, a folha nao
+      // serve mesmo — estaria velha em segundos, como deve ser.
+      if (bannerVisto && jm->sala.rel.estado != JSE_LOBBY && jm->sala.rel.estado != JSE_FIM)
+        h = spHi(h, (long long)(int)jsm_pos_alvo(jm, (double)nv_ticks64()));
+    } else h = spHi(h, -1);
+    h = spHi(h, (long long)socialvis_revisao()); h = spHi(h, (long long)recresp_revisao());
+  } else if (aba == SP_ABA_SENSE) {
+    h = spHi(h, senseCartasN);
+    for (i = 0; i < senseCartasN && i < 3; i++) {
+      h = spHs(h, senseCartas[i].imdb); h = spHs(h, senseCartas[i].titulo);
+      h = spHi(h, senseCartas[i].prog); h = spHi(h, senseCartas[i].motivo);
+    }
+    // A saude remonta em ciclo: linhas iguais tem de dar a mesma assinatura —
+    // por isso se resume o CONTEUDO (estado de cada servico), nunca a remontagem.
+    h = spHi(h, senseSaudeRowsN);
+    for (i = 0; i < senseSaudeRowsN; i++) { h = spHi(h, senseSaudeRows[i].tipo); h = spHi(h, senseSaudeRows[i].servIdx); }
+    for (i = 0; i < senseSaudeN; i++) {
+      h = spHs(h, senseSaude[i].chave); h = spHi(h, senseSaude[i].estado);
+      h = spHi(h, senseSaude[i].origem); h = spHi(h, senseSaude[i].quarentena);
+    }
+    h = spHs(h, senseMudouChave); h = spHi(h, senseMudouHdr);
+    // A saudacao ("Bom dia, Rafa.") vira no meio do dia parado — hora E nome
+    // do perfil, pela mesma funcao que compoe o texto pintado.
+    { char saud[160];
+      senseSaudacaoNome(saud, sizeof saud);
+      h = spHs(h, saud); }
+  }
+  return h;
+}
+
+static int folhaMesma(void) {
+  int w, h;
+  gfx_tamanho_tela(&w, &h);
+  if (w != folhaTelaW || h != folhaTelaH) return 0;
+  float acR = 0.0f, acG = 0.0f, acB = 0.0f;
+  ajustes_acento(&acR, &acG, &acB);
+  // A copia so nasce a 100 %: trocado o Tamanho da interface, ela mostraria o painel antigo encolhido.
+  return NV_LAYOUT_REAL_W == NV_TELA_W && folhaAba == aba && folhaTecla == spTeclaGer && folhaCtx == gfx_ctx_geracao() && folhaRev == spFundoRev &&
+         folhaFoco == foco && fabsf(folhaScroll - scrollY) < 0.01f &&
+         folhaVid == (ajustes_vidro() != 0) && fabsf(folhaH - spAltura()) < 0.01f &&
+         folhaRevSalvos == salvos_revisao() && folhaRevCatItens == cat_revisao_itens() &&
+         folhaRevOrg == sorg_revisao() && folhaRevRet == cw_retido_rev() &&
+         folhaCatN == cat_n() && folhaFonte == ajustes_fonte_biblioteca() &&
+         folhaAgendaVer == agenda_versao() &&
+         folhaAss == spAssinatura() &&
+         folhaIdioma == ajustes_idioma() && fabsf(folhaOpacidade - ajustes_vidro_opacidade()) < 0.001f &&
+         folhaFosco == ajustes_vidro_fosco() && folhaContorno == ajustes_vidro_contorno() &&
+         folhaCorViva == ajustes_cor_viva() && folhaFundoAcento == ajustes_fundo_acento() &&
+         folhaAcentoR == acR && folhaAcentoG == acG && folhaAcentoB == acB &&
+         folhaFocoEstilo == ajustes_foco_estilo() && folhaFocoBranco == ajustes_foco_branco() &&
+         folhaSemRede == barraSemRede() &&
+         folhaTempoBalde == folhaTempoBaldeAgora();
+}
+int spainel_folha_valida(void) { return folhaOk && folhaMesma(); }   // testes: cache atualmente reutilizavel
+static int folhaServe(void) { return folhaOk && folhaMesma() && folhaCabe(); }
+// A preparacao NAO e a abertura: ela acontece uma vez com o painel ja aberto,
+// parado e sem tecla recente. A textura fica valida quando ele fecha; caber ou
+// nao neste quadro e decisao da proxima abertura, nao invalidacao.
+static int folhaPreparavel(void) {
+  static Uint32 desde;
+  static unsigned tecla0, ctx0, rev0;
+  static int aba0, vid0, foco0;
+  static float h0, scroll0;
+  const int vid = ajustes_vidro() != 0;
+  // Escala de interface (TPK 115% etc.): o preparo da folha recusa a pintura com
+  // a camada ampliada ativa, e sem este gate o painel repintava inteiro a cada
+  // 1 s para sempre sem a folha nunca existir.
+  // DECISAO DO DONO: a folha so existe no Solido. Na C9 o preparo no Vidro
+  // engasga 65-75 ms por pausa (com a espera de 250 ms) por ~3 fps de ganho —
+  // nao paga. Para religar no Vidro basta tirar o !vid desta linha.
+  int parado = !folhaDesligada && !folhaPintando && aberto && !morfSense && !painelAmigos() && !pop &&
+               entrada >= 0.999f && entradaP == 1.0f && entradaV == 0.0f &&
+               !tecladoPara && !corpoAntTem && trocaT >= 1.0f && trocaX == 0.0f &&
+               fundoParado && spQuieto() && (!vid || gfx_modal_blur_possivel()) &&
+               gfx_escala() == 1.0f && !vid;
+  int mesma = tecla0 == spTeclaGer && ctx0 == gfx_ctx_geracao() && rev0 == spFundoRev &&
+              aba0 == aba && vid0 == (ajustes_vidro() != 0) && foco0 == foco &&
+              fabsf(h0 - spAltura()) < 0.01f && fabsf(scroll0 - scrollY) < 0.01f;
+  Uint32 agora;
+  if (!parado) { desde = 0; return 0; }
+  agora = SDL_GetTicks();
+  if (!desde || !mesma) {
+    tecla0 = spTeclaGer; ctx0 = gfx_ctx_geracao(); rev0 = spFundoRev;
+    aba0 = aba; vid0 = ajustes_vidro() != 0; foco0 = foco;
+    h0 = spAltura(); scroll0 = scrollY;
+    desde = agora ? agora : 1;
+    return 0;
+  }
+  return agora - desde >= 250u;
+}
+static void painelSeda(GfxRect p, float raioForma, float as, int vid) {
+  static GfxPanoCache assada;
+  GfxPano q = { p.w, fminf(p.h, 640.0f), 1.7f + sedaFase, anim_clamp(sedaEntra, 0, 1), sedaAtivo, vid ? 0.62f : 1.0f, sedaFio };
+  float op = as;
+  if (ajustes_animacoes_reduzidas()) { op *= q.entra; q.entra = 1.0f; q.ativo = 0.0f; q.fase = 1.7f; }
+  if (sedaEntra > 0.002f) gfx_sense_pano_assado(&assada, p, raioForma * p.h, &q, op);
+}
+
+static void painelConteudo(float x, float a, float al, Uint32 agora);
+int gfx_folha_assar(GfxMini *m, GfxRect r, void (*pintar)(int, Uint32), Uint32 agora);
+
+// O deslize usa a direita. A ilha mistura a esquerda (material e seda)
+// com a direita (mais titulo, abas e corpo) conforme o conteudo aparece.
+// O Solido sem cantos cobre o fundo inteiro. Veu, sombra e fio ficam na tela.
+static void folhaPintar(int cheia, Uint32 agora) {
+  GfxRect p = { SP_X, SP_Y, SP_W, spAltura() };
+  if (!cheia) p.x -= p.w;
+  painelSolido(p, 0.0f, 1.0f);
+  painelSeda(p, 0.0f, 1.0f, 0);
+  if (cheia) painelConteudo(0.0f, 1.0f, trocaEntra(), agora);
+}
+
+static void folhaPreparar(Uint32 agora, int vid) {
+  if (folhaDesligada || folhaPintando || folhaOk) return;
+  if (!folhaPreparavel()) return;
+  if (folhaTentouEm && SDL_GetTicks() - folhaTentouEm < 1000u) return;
+  unsigned faltas0 = tex_n_falta;
+  const float e = entrada, ep = entradaP;
+  entrada = entradaP = 1.0f;
+  folhaPintando = 1;
+  folhaSense.w = 0.0f;
+  morfOn = spPont = 0;
+  int assada = vid ? -1 : gfx_folha_assar(&folha, folhaLugar(), folhaPintar, agora);
+  folhaOk = assada > 0;
+  if (assada < 0) {
+    // FBO indisponivel, geometria incompativel ou Vidro (se o gate for reaberto).
+    const int pisoEstava = pisoNaTela;
+    pisoNaTela = 0;
+    fundoCopia();
+    desenharPainel(agora);
+    gfx_sem_recorte();
+    if (folhaOk && tex_n_falta == faltas0) folhaOk = gfx_folha_copiar(&folha, folhaLugar(), 1);
+    fundoCopia();
+    pisoNaTela = pisoEstava;
+    if (pisoNaTela) gfx_piso_desenhar();
+  }
+  entrada = e; entradaP = ep;
+  folhaPintando = 0;
+  // Arte ainda a caminho: nunca publicar uma folha parcial.
+  if (tex_n_falta != faltas0) folhaOk = 0;
+  if (!folhaOk) { folhaTentouEm = SDL_GetTicks(); return; }
+  folhaTentouEm = 0;
+  folhaAba = aba; folhaVid = vid; folhaTecla = spTeclaGer; folhaH = spAltura();
+  gfx_tamanho_tela(&folhaTelaW, &folhaTelaH);
+  folhaRev = spFundoRev; folhaFoco = foco; folhaScroll = scrollY;
+  folhaRevSalvos = salvos_revisao(); folhaRevCatItens = cat_revisao_itens();
+  folhaRevOrg = sorg_revisao(); folhaRevRet = cw_retido_rev();
+  folhaCatN = cat_n(); folhaFonte = ajustes_fonte_biblioteca();
+  folhaAgendaVer = agenda_versao();
+  folhaAss = spAssinatura();
+  folhaIdioma = ajustes_idioma(); folhaOpacidade = ajustes_vidro_opacidade();
+  folhaFosco = ajustes_vidro_fosco(); folhaContorno = ajustes_vidro_contorno();
+  folhaCorViva = ajustes_cor_viva(); folhaFundoAcento = ajustes_fundo_acento();
+  ajustes_acento(&folhaAcentoR, &folhaAcentoG, &folhaAcentoB);
+  folhaFocoEstilo = ajustes_foco_estilo(); folhaFocoBranco = ajustes_foco_branco();
+  folhaSemRede = barraSemRede();
+  folhaTempoBalde = folhaTempoBaldeAgora();
+  folhaQuando = SDL_GetTicks();
+  folhasUsadas++;
+  spPreparou = 1;
+}
+// 1 = o painel deste quadro e a folha pronta. A primeira abertura segue no
+// caminho vivo; a copia nasce depois, num quadro estavel, e serve as reaberturas.
+static int folhaPronta(void) {
+  if (folhaDesligada || folhaPintando) return 0;
+  if (folhaOk) {
+    if (folhaMesma()) return folhaServe();
+    folhaOk = 0;
+  }
+  return 0;
+}
 static void desenharPainel(Uint32 agora) {
-  float a = entrada, vf = spVeuFator(), x, xp, al = trocaEntra();
+  float a = entrada, vf = spVeuFator(), x, al = trocaEntra();
   float ph = spAltura();
   float raioPainel = painelAmigos() ? NV_R_ISLAND : SP_RAIO;
   float raioForma = ph > 1.0f ? raioPainel / ph : 0.0f;   // fracao da ALTURA
   const int vid = ajustes_vidro() != 0;
   GLuint blurTex = 0;
   GfxRect forma = { SP_X, SP_Y, SP_W, spAltura() };
+  // Mesmo um preparo sem arte pode ter alocado o FBO. Os nomes do
+  // contexto anterior nao podem ser reutilizados nem apagados no novo.
+  if (folhaCtx != gfx_ctx_geracao()) {
+    folhaCtx = gfx_ctx_geracao();
+    folha = (GfxMini){0};
+    folhaOk = 0;
+  }
+  folhaPreparar(agora, vid);
   if (raioForma > 0.5f) raioForma = 0.5f;
   morfOn = 0;
   spPont = 0;
   if (corpoAnt.tex && (trocaMs >= 1000.0f || entrada < 0.2f)) corpoAntSoltar();
   if (entrada < 0.002f && vf < 0.002f) return;
-  spPont = entrada > 0.999f && trocaT >= 0.999f && spPontVale();
+  spPont = !folhaPintando && entrada > 0.999f && trocaT >= 0.999f && spPontVale();
 
   // B0-M1.3: deslocamento +64->0 (0 imediato em movimento reduzido);
   // ou morph a partir da ilha do relogio quando aberto por spainel_abrir_de().
   x = spPainelDx();
   if (deIlha) {
-    GfxRect o = (morfSense || aberto || !destinoOk) ? origem : destino;
-    float e = entradaP < 0.0f ? 0.0f : entradaP;
-    float rFim = raioPainel, rIni = o.h * 0.5f, ec = e > 1.0f ? 1.0f : e;
-    forma.x = o.x + (SP_X - o.x) * e;  forma.y = o.y + (SP_Y - o.y) * e;
-    forma.w = o.w + (SP_W - o.w) * e;  forma.h = o.h + (spAltura() - o.h) * e;
-    raioForma = forma.h > 1.0f ? (rIni + (rFim - rIni) * ec) / forma.h : 0.0f;
+    float rf;
+    forma = formaMorf(&rf);
+    raioForma = forma.h > 1.0f ? rf / forma.h : 0.0f;
     if (raioForma > 0.5f) raioForma = 0.5f;
     x = 0.0f;
     a = morfSense ? (entrada - .14f) / .83f : pilNasce ? (entrada - 0.15f) / 0.60f : (entrada - 0.45f) / 0.55f;
@@ -9957,6 +10350,7 @@ static void desenharPainel(Uint32 agora) {
     morfR = forma;
   }
 
+  if (folhaPintando) raioForma = 0.0f;   // a janela da folha faz os cantos e o fio
   const GfxRect caixa = deIlha ? forma : (GfxRect){ SP_X + x, SP_Y, SP_W, spAltura() };
   const SpPiso piso = pisoAgora(caixa, raioForma, vf, vid);
   int noPiso = pisoNaTela && !memcmp(&piso, &pisoChave, sizeof piso);
@@ -9986,6 +10380,7 @@ static void desenharPainel(Uint32 agora) {
     }
   }
   fundoVazado = 0;
+  const int pronta = folhaUso = folhaPronta();
 
   // MATERIAL: no Vidro a Home fica nitida sob um veu de 45 % e so o miolo do
   // painel usa o blur compartilhado do modal. A Home continua congelada no snap,
@@ -10015,7 +10410,7 @@ static void desenharPainel(Uint32 agora) {
   }
   gfx_vidro_cobrir();
   if (entrada < 0.002f) return;
-  if (aberto) ponteiro_camada();
+  if (aberto && !folhaPintando) ponteiro_camada();
 
   // Painel flutuante escuro e neutro; o veu separa a camada do conteudo sem
   // uma luz decorativa colorida competindo com posters e selos.
@@ -10025,13 +10420,34 @@ static void desenharPainel(Uint32 agora) {
     else { amigosFolha(painel, raioForma, deIlha ? entrada : a); pisoGuardar(&piso); }
   } else { GfxRect p = { SP_X + x, SP_Y, SP_W, spAltura() };
     float as = a;
-    if (deIlha) { p = forma; as = entrada > 0.08f || (pilPensa && !aberto) ? 1.0f : entrada / 0.08f; }
+    if (deIlha) { p = forma; as = formaAlfa(); }
     if (noPiso) { if (vid) gfx_vidro_registrar(p); }
     else {
     // O PAINEL E UMA ILHA (Glass UI, mockup tela 3), no material da folha de
     // Fontes: sombra curta, miolo de vidro ou solido e uma luz larga e fraca
     // no canto de cima. Sem aro decorativo; o traco fino so separa a ilha.
     spSombra(p, raioPainel, as, vid, miolo);
+    if (pronta) {
+      // O veu do Sense nao anda enquanto a imagem dele esta parada: senao saltaria na troca.
+      const Uint32 t = SDL_GetTicks();
+      gfx_sense_relogio_segurar(t - folhaQuando);
+      folhaQuando = t;
+      if (vid) gfx_vidro_registrar(p);
+      GfxRect lugar = folhaLugar();
+      lugar.x += x;
+      gfx_folha_desenhar(&folha, p, lugar, raioForma * p.h, deIlha ? a : 1.0f, as);
+      for (int k = 0; k < foraN(&miolo); k++) {
+        foraRecorte(&miolo, k);
+        gfx_anel(p, raioForma, 1.0f, GFX_TOK_RGB(NV_C_GLASS_SEG), GFX_TOK_A(NV_C_GLASS_SEG) * as);
+      }
+      foraFim(&miolo);
+      if (folhaSense.w > 0.0f) {   // preso a janela que cresce, com o alfa do conteudo
+        gfx_recorte(p.x, p.y, p.w, p.h);
+        senseMarca((GfxRect){ folhaSense.x + x, folhaSense.y, folhaSense.w, folhaSense.h }, deIlha ? a * as : as);
+        gfx_sem_recorte();
+      }
+      return;
+    }
     if (vid) {
       if (blurTex) {
         GLuint antFonte = gfx_vidro_fonte_fixa(blurTex);
@@ -10048,20 +10464,21 @@ static void desenharPainel(Uint32 agora) {
     // e $glass-seg nos dois materiais; no vidro quem enche e $glass-modal sobre
     // o fundo desfocado.
     if (!vid) painelSolido(p, raioForma * p.h, as);
-    gfx_anel(p, raioForma, 1.0f, GFX_TOK_RGB(NV_C_GLASS_SEG), GFX_TOK_A(NV_C_GLASS_SEG) * as);
+    if (!folhaPintando) gfx_anel(p, raioForma, 1.0f, GFX_TOK_RGB(NV_C_GLASS_SEG), GFX_TOK_A(NV_C_GLASS_SEG) * as);
     pisoGuardar(&piso);
     }
     /* A SEDA, so na aba Sense: nasce no icone da faixa ao entrar e volta para ele ao sair.
        As outras abas sao neutras. */
-    { static GfxPanoCache assada;
-      GfxPano q = { p.w, fminf(p.h, 640.0f), 1.7f + sedaFase, anim_clamp(sedaEntra, 0, 1), sedaAtivo, vid ? 0.62f : 1.0f, sedaFio };
-      float op = as;
-      if (ajustes_animacoes_reduzidas()) { op *= q.entra; q.entra = 1.0f; q.ativo = 0.0f; q.fase = 1.7f; }
-      if (sedaEntra > 0.002f) gfx_sense_pano_assado(&assada, p, raioForma * p.h, &q, op); }
+    painelSeda(p, raioForma, as, vid);
     if (morfSense) gfx_sense_fluxo(p, raioForma*p.h, senseFaseAgora(), 2, as*(1-entrada));
   }
 
+  if (folhaPintando) folhaOk = gfx_folha_copiar(&folha, folhaLugar(), 0);
   if (morfSense && a < .001f) return;
+  painelConteudo(x, a, al, agora);
+}
+
+static void painelConteudo(float x, float a, float al, Uint32 agora) {
   // Tudo daqui para baixo fica preso ao painel: sem o recorte, a lista rolada
   // desenha por cima do cabecalho e por baixo da borda inferior.
   gfx_recorte(SP_X + x, SP_Y, SP_W, spAltura());
@@ -10072,7 +10489,6 @@ static void desenharPainel(Uint32 agora) {
     senseOnde = i18n(perfil_infantil_ativo() ? FT_GOSTO_LLM_SO_ESTA_TV
                 : (farolconsent_llm_ativo() ? FT_SENSE_SERVIDOR_ATIVO : FT_GOSTO_LLM_SO_ESTA_TV));
   }
-  xp = x;
   // Reuse the same localized title for the incoming and outgoing animation.
   if (painelAmigos() && foco != SP_FOCO_ABAS) {
     float tx = SP_X + x + SP_AM_PAD, ty = SP_Y + SP_AM_PAD;
@@ -10114,8 +10530,8 @@ static void desenharPainel(Uint32 agora) {
     if (temAbas()) desenhaAbas(x, a, SP_W - 2.0f * SP_ABAS_X);
   }
   if (corpoAntTem)
-    gfx_mini_desenhar(&corpoAnt, (GfxRect){ SP_X + xp + (trocaX + corpoAntX) * SP_TROCA_DESLIZE, SP_Y, SP_W, SP_H }, 0.0f, a * corpoAntA * trocaSai());
-  desenharCorpo(xp, xp + trocaX * SP_TROCA_DESLIZE, a * al, agora);
+    gfx_mini_desenhar(&corpoAnt, (GfxRect){ SP_X + x + (trocaX + corpoAntX) * SP_TROCA_DESLIZE, SP_Y, SP_W, SP_H }, 0.0f, a * corpoAntA * trocaSai());
+  desenharCorpo(x, x + trocaX * SP_TROCA_DESLIZE, a * al, agora);
 }
 // So o corpo da aba (ou da folha que a cobre), dentro do recorte de quem chama.
 static void desenharCorpo(float xp, float x, float a, Uint32 agora) {
@@ -10407,7 +10823,7 @@ static void desenharCorpo(float xp, float x, float a, Uint32 agora) {
           if (listaNovaCat && linhas[i].cat == listaNovaCat && !ajustes_animacoes_reduzidas() && agora - listaNovaT < 1700u) {
             float v = 1.0f - (float)(agora - listaNovaT) / 1700.0f;
             gfx_anel((GfxRect){ ra.x - 3.0f, ra.y - 3.0f, ra.w + 6.0f, ra.h + 6.0f }, 21.0f / (fminf(ra.w, ra.h) + 6.0f), 3.0f,
-                     GFX_TOK_RGB(NV_C_STATUS_GREEN), v * v * (3.0f - 2.0f * v) * a);
+                     GFX_TOK_RGB(NV_C_PRESSURE_OK), v * v * (3.0f - 2.0f * v) * a);
           }
 #ifdef NV_TOUCH_UI
           if (spPont && (!telefoneui_ativo() || !ctx_inline_painel_ativo()))

@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 w=$(mktemp -d "${TMPDIR:-/tmp}/nuvio-seekpreview-tv.XXXXXX")
 trap 'rm -rf "$w"' EXIT
-sed -n '/^static void recuarAutomatico(/,/^}/p; /^static void terminarSalto(void) {/,/^}/p' \
+sed -n '/^static void recuarAutomatico(/,/^}/p; /^static void terminarSaltoEm(/,/^}/p; /^static void terminarSalto(void)/p' \
   src/player.c > "$w/commit.h"
 cat > "$w/test.c" <<'C'
 #include "creditosauto.h"
@@ -20,6 +20,8 @@ static float posSeg, posVis, posVisV, duracaoSeg = 1500;
 static double scrubInicio, enviado;
 static int comVideo = 1, scrubbing, scrubToque, scrubTocava, capFoco;
 static int retomandoSalto, tocando, posVisSolto;
+static int pfDevolver;   // ponto pela legenda: desligado aqui
+static void pfDesfeita(void) {}
 static struct { int contadas; } gesto;
 static int scrubPassos;
 static float scrubPicoVel, scrubMaiorSalto;

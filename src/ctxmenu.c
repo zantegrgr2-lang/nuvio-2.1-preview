@@ -1555,7 +1555,7 @@ static void gradeSalvar(void) {
 // Passo de 208 px; a forma em foco fica no meio, menos nas pontas da faixa.
 // A faixa ocupa a tela menos 48 px de cada lado. Com a interface ampliada a tela virtual
 // encolhe, e a faixa com ela: em 120% a ultima forma ficava fora do alcance.
-static float trLarg(void) { return 1920.0f / fmaxf(gfx_escala_ui(), 1.0f) - 96.0f; }
+static float trLarg(void) { return 1920.0f / gfx_escala_ui() - 96.0f; }
 #define TR_W   trLarg()
 #define TR_PAD 28.0f
 #define TR_CEL 196.0f
@@ -2478,7 +2478,7 @@ static void rotuloPesos(TxtEstilo leve, TxtEstilo forte, const char *rot, float 
 static void linhaCtxTinta(GfxRect r, const char *rot, const char *icone, float f, float a,
                           float tinta, int listaTv) {
   float k = f < 0.0f ? 0.0f : f > 1.0f ? 1.0f : f;
-  float lum = .72f + .28f * k;
+  float lum = anim_mistura(plrui_apoio(.72f), 1.0f, k);
   int cr = 243, cg = 242, cb = 239;
   if (tinta >= 0.0f) {
     cr = cg = cb = (int)(tinta * 255.0f + 0.5f);
@@ -3893,7 +3893,7 @@ static void desenhaPainelVertical(float a) {
   }
   { float h = 14.0f + 34.0f + 5.0f + (float)nOps * 57.0f - 5.0f + 14.0f;
     GfxRect p = { ancoraPainel.x + ancoraPainel.w - 438.0f, ancoraPainel.y + ancoraPainel.h + 4.0f, 438.0f, h };
-    if (p.y + h > 1032.0f) p.y = ancoraPainel.y - 4.0f - h;
+    if (p.y + h > 1032.0f + NV_TELA_H - NV_LAYOUT_REAL_H) p.y = ancoraPainel.y - 4.0f - h;
     if (p.y < 40.0f) p.y = 40.0f;
     painelSombra(p, 24.0f, 20.0f, 60.0f, 102.0f, a);
     gfx_cor(p, 24.0f / h, GFX_TOK_RGB(NV_C_HOME21_C_202023), a);

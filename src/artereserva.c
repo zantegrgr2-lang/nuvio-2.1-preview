@@ -770,6 +770,7 @@ typedef struct {
   char fonte[10], tamanho[12], id[40];
   char tipoTmdb;          // 'm' filme, 't' serie, 0 = nao veio
   long tmdbId;
+  char idioma[4];         // tmdb*: "/pt", "/ja"...; "" = ingles
   int serie, ano;
   char titulo[200];
 } ArfPedido;
@@ -831,8 +832,15 @@ static int lerPedido(const char *url, ArfPedido *p) {
     if (!strcmp(p->fonte, "fanart")) {
       if (*s == 'm' || *s == 's') { p->serie = *s == 's'; s++; if (*s == '/') s++; }
       if (*s >= '0' && *s <= '9') { p->tmdbId = atol(s); p->tipoTmdb = p->serie ? 't' : 'm'; }
-    } else if ((*s == 'm' || *s == 't') && s[1] >= '0' && s[1] <= '9') {
-      p->tipoTmdb = *s; p->tmdbId = atol(s + 1); p->serie = *s == 't';
+    } else {
+      if ((*s == 'm' || *s == 't') && s[1] >= '0' && s[1] <= '9') {
+        p->tipoTmdb = *s; p->tmdbId = atol(s + 1); p->serie = *s == 't';
+        b = strchr(s, '/'); s = b ? b + 1 : s + strlen(s);
+      }
+      // O IDIOMA DO PEDIDO E O DA URL, e nao o dos Ajustes agora: trocar no
+      // meio gravaria a arte do idioma novo sob a chave do antigo.
+      if (s[0] >= 'a' && s[0] <= 'z' && s[1] >= 'a' && s[1] <= 'z' && !s[2])
+        snprintf(p->idioma, sizeof p->idioma, "/%.2s", s);
     }
   } else if (!strcmp(p->fonte, "apple") || !strcmp(p->fonte, "anime")) {
     if (*s == 'm' || *s == 's') { p->serie = *s == 's'; s++; }
@@ -879,10 +887,9 @@ static int consultarTmdb(ArfPedido *p, int alt, char *valor, size_t n) {
   char *resp;
   char tipo = p->tipoTmdb;
   long id = p->tmdbId;
-  char base[3] = "";
-  if (!chave[0]) return -2;
   // So o idioma que nao e o ingles entra na lista (o ingles ja esta nela).
-  if (strncmp(desc_tmdb_idioma(), "en", 2)) snprintf(base, sizeof base, "%.2s", desc_tmdb_idioma());
+  const char *base = p->idioma[0] ? p->idioma + 1 : "";
+  if (!chave[0]) return -2;
   snprintf(chaveMem, sizeof chaveMem, "tmdbid/%s", p->id);
   if (id <= 0 && arfLer(chaveMem, tid, sizeof tid) > 0 && (tid[0] == 'm' || tid[0] == 't')) {
     tipo = tid[0]; id = atol(tid + 1);
@@ -907,7 +914,7 @@ static int consultarTmdb(ArfPedido *p, int alt, char *valor, size_t n) {
       arfGravar(chaveMem, tid);
       id = achado;
     }
-    snprintf(chaveMem, sizeof chaveMem, "tmdb/%s", p->id);
+    snprintf(chaveMem, sizeof chaveMem, "tmdb/%s%s", p->id, p->idioma);
     arfGravar(chaveMem, padrao[0] == '/' ? padrao : NULL);
     if (!alt) {
       if (padrao[0] != '/') return -1;
@@ -917,7 +924,7 @@ static int consultarTmdb(ArfPedido *p, int alt, char *valor, size_t n) {
     if (id <= 0) {
       // O TMDB nao conhece o titulo: a negativa vale para o outro tambem
       // (arte_fonte_resolver nao grava as celulas do tmdb por conta propria).
-      snprintf(chaveMem, sizeof chaveMem, "tmdbalt/%s", p->id);
+      snprintf(chaveMem, sizeof chaveMem, "tmdbalt/%s%s", p->id, p->idioma);
       arfGravar(chaveMem, NULL);
       return -1;
     }
@@ -953,10 +960,10 @@ static int consultarTmdb(ArfPedido *p, int alt, char *valor, size_t n) {
     } else padrao[0] = 0; }
   free(resp);
   if (padrao[0] == '/') {
-    snprintf(chaveMem, sizeof chaveMem, "tmdb/%s", p->id);
+    snprintf(chaveMem, sizeof chaveMem, "tmdb/%s%s", p->id, p->idioma);
     arfGravar(chaveMem, padrao);
   }
-  snprintf(chaveMem, sizeof chaveMem, "tmdbalt/%s", p->id);
+  snprintf(chaveMem, sizeof chaveMem, "tmdbalt/%s%s", p->id, p->idioma);
   arfGravar(chaveMem, outro[0] == '/' ? outro : NULL);
   { const char *r = alt ? outro : padrao;
     if (r[0] != '/') return -1;
@@ -1126,7 +1133,62 @@ static int montarFinal(const ArfPedido *p, const char *valor, char *saida, size_
 static void chavePedido(const ArfPedido *p, char *chave, size_t n) {
   if (!strcmp(p->fonte, "apple"))
     snprintf(chave, n, "%s/%s/%c/%d", p->fonte, p->id, p->serie ? 's' : 'm', p->ano);
-  else snprintf(chave, n, "%s/%s", p->fonte, p->id);
+  else snprintf(chave, n, "%s/%s%s", p->fonte, p->id, p->idioma);
+}
+
+// STILL COM ENDERECO MAIOR QUE O CAMPO (ver arte_longa_apelido em artereserva.h).
+// Tabela aberta, potencia de 2 e nunca cheia: a sondagem sempre acha uma vaga.
+#define ARL_PREFIXO ARTE_VIRTUAL_PREFIXO "longa/"
+#define ARL_VAGAS 8192u
+#define ARL_MAX   6000u
+#define ARL_BYTES (4u * 1024u * 1024u)
+static struct { uint64_t h; char *url; } *arl;
+static unsigned arlN;
+static size_t arlBytes;
+static pthread_mutex_t arlTrava = PTHREAD_MUTEX_INITIALIZER;
+
+int arte_longa_apelido(const char *url, char *dst, size_t tam) {
+  size_t n;
+  uint64_t h = 1469598103934665603ULL;
+  unsigned i;
+  int ok = 0;
+  if (!dst || !tam) return 0;
+  dst[0] = 0;
+  n = url ? strlen(url) : 0;
+  if (!n || n >= NV_ARTE_URL_MAX || tam < sizeof ARL_PREFIXO + 16) return 0;
+  for (size_t k = 0; k < n; k++) { h ^= (unsigned char)url[k]; h *= 1099511628211ULL; }
+  pthread_mutex_lock(&arlTrava);
+  if (!arl) arl = calloc(ARL_VAGAS, sizeof *arl);
+  if (arl) {
+    for (i = (unsigned)h & (ARL_VAGAS - 1); arl[i].url && arl[i].h != h; i = (i + 1) & (ARL_VAGAS - 1)) ;
+    if (arl[i].url) ok = !strcmp(arl[i].url, url);   // mesmo hash e outro endereco: recusa
+    else if (arlN < ARL_MAX && arlBytes + n + 1 <= ARL_BYTES && (arl[i].url = malloc(n + 1))) {
+      memcpy(arl[i].url, url, n + 1);
+      arl[i].h = h; arlN++; arlBytes += n + 1;
+      ok = 1;
+    }
+  }
+  pthread_mutex_unlock(&arlTrava);
+  if (ok) snprintf(dst, tam, ARL_PREFIXO "%016llx", (unsigned long long)h);
+  return ok;
+}
+
+// 0 = `url` nao e apelido; 1 = `saida` tem a real; -1 = apelido de outra sessao.
+static int arlReal(const char *url, char *saida, size_t tam) {
+  unsigned long long h;
+  char fim;
+  int r = -1;
+  if (!url || strncmp(url, ARL_PREFIXO, sizeof ARL_PREFIXO - 1)) return 0;
+  if (!saida || !tam || sscanf(url + sizeof ARL_PREFIXO - 1, "%16llx%c", &h, &fim) != 1) return -1;
+  pthread_mutex_lock(&arlTrava);
+  if (arl)
+    for (unsigned i = (unsigned)h & (ARL_VAGAS - 1); arl[i].url; i = (i + 1) & (ARL_VAGAS - 1))
+      if (arl[i].h == h) {
+        if (strlen(arl[i].url) < tam) { snprintf(saida, tam, "%s", arl[i].url); r = 1; }
+        break;
+      }
+  pthread_mutex_unlock(&arlTrava);
+  return r;
 }
 
 // `transporte` (opcional) recebe 1 quando a resolucao TENTOU rede (a falha e
@@ -1137,8 +1199,10 @@ static void chavePedido(const ArfPedido *p, char *chave, size_t n) {
 int arte_fonte_resolver_transporte(const char *url, char *saida, size_t tam, int *transporte) {
   ArfPedido p;
   char chave[ARF_CHAVE], valor[400];
-  int r = lerPedido(url, &p);
+  int r = arlReal(url, saida, tam);
   if (transporte) *transporte = 0;
+  if (r) return r;
+  r = lerPedido(url, &p);
   if (r == 0) return 0;
   if (r < 0 || !saida || tam < 80) return -1;
   chavePedido(&p, chave, sizeof chave);
@@ -1164,6 +1228,8 @@ int arte_fonte_resolver(const char *url, char *saida, size_t tam) {
 int arte_fonte_resolvida(const char *url, char *saida, size_t tam) {
   ArfPedido p;
   char chave[ARF_CHAVE], valor[400];
+  int r = arlReal(url, saida, tam);
+  if (r) return r > 0;
   if (lerPedido(url, &p) != 1 || !saida || tam < 80) return 0;
   chavePedido(&p, chave, sizeof chave);
   if (arfLer(chave, valor, sizeof valor) <= 0) return 0;

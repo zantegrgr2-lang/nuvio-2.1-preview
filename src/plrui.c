@@ -1,5 +1,6 @@
 // Pecas do player no Glass UI — ver plrui.h.
 #include "plrui.h"
+#include "gpunivel.h"
 #include "ajustes.h"
 #include "esmaecer.h"
 #include "anim.h"
@@ -7,9 +8,11 @@
 #include "idioma.h"
 #include "idiomacod.h"
 #include "layout.h"
+#include "movfoco.h"
 #include "nv_tokens.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static float raioDe(GfxRect r, float px) {
@@ -17,6 +20,7 @@ static float raioDe(GfxRect r, float px) {
   return f > 0.5f ? 0.5f : f;
 }
 
+static void materialPintar(GfxRect r, float raioPx, int modal, float a, int semSombra);
 void plrui_material(GfxRect r, float raioPx, int modal, float a) {
   plrui_material_s(r, raioPx, modal, a, 0);
 }
@@ -28,13 +32,25 @@ void plrui_material_plano(GfxRect r, float raioPx, float a) {
   gfx_vidro_sem_aro = previous;
 }
 
+typedef struct { GfxRect r; float raioPx, a; int modal, semSombra; } PlacaModal;
+static void placaModal(void *v) {
+  const PlacaModal *d = v;
+  materialPintar(d->r, d->raioPx, d->modal, d->a, d->semSombra);
+}
+// A placa modal do player fica parada: com o video por baixo, ela sai da copia.
 void plrui_material_s(GfxRect r, float raioPx, int modal, float a, int semSombra) {
+  PlacaModal d = { r, raioPx, a, modal, semSombra };
+  if (modal && ajustes_vidro() && layout_tv_ativo()) gfx_cena_sobre_video(GFX_CENA_FOLHA, placaModal, &d);
+  else materialPintar(r, raioPx, modal, a, semSombra);
+}
+static void materialPintar(GfxRect r, float raioPx, int modal, float a, int semSombra) {
   float raio = raioDe(r, raioPx);
   if (r.w <= 0.0f || r.h <= 0.0f || a <= 0.002f) return;
   if (ajustes_vidro()) {
     if (!semSombra) gfx_rect((GfxRect){ r.x - 20.0f, r.y - 6.0f, r.w + 40.0f, r.h + 40.0f }, 0, GFX_SOMBRA,
              1.0f, 0, 0, 0.5f, 0, 0, 0, 0.36f * a);
     if (layout_tv_ativo()) {
+      if (modal) plrui_folha_tampa(a);
       gfx_material_tv(r, raio, modal ? GFX_MAT_MODAL : GFX_MAT_ILHA, a);
       // $glass-modal e neutro: sem esta camada o desfoque sai azulado.
       if (modal) plrui_folha_leitura(r, raioPx, a);
@@ -112,9 +128,9 @@ void plrui_sobre_fim(PlruiSobre *ant) {
   if (ajustes_player_foco == 2) gfx_sem_transformar();
   gfx_sobre_claro = ant->tinta; gfx_opacidade_grupo = ant->opac;
 }
-// 16 px de cada lado, no maximo 6%: a linha larga nao encosta na borda da folha.
+// Discreto: 4 px maior de cada lado.
 void plrui_cresce(GfxRect r, float f) {
-  float s = r.w > 1.0f ? fminf(32.0f / r.w, 0.06f) : 0.0f;
+  float s = r.w > 1.0f ? (8.0f / r.w) : 0.0f;
   gfx_transformar(r.x + r.w * 0.5f, r.y + r.h * 0.5f, 1.0f + s * f, 0, 0);
 }
 void plrui_foco_lista_f(GfxRect r, float raioPx, float a, float f) {
@@ -176,11 +192,10 @@ static void pilulaFoco(GfxRect r, float a, int video) {
   float ar, ag, ab;
   if (a <= 0.002f) return;
   if (layout_tv_ativo()) {
-    // Direto sobre o video, sempre Claro: so o tamanho nao avisa na cena.
-    if (ajustes_player_foco == 2 && !video)   // Discreto: o mesmo vidro do botao, um pouco maior e mais cheio
+    if (!ajustes_foco_branco())   // Discreto: branco 17%, 4 px maior
       gfx_cor((GfxRect){ r.x - 4.0f, r.y - 4.0f, r.w + 8.0f, r.h + 8.0f }, 0.5f, 1, 1, 1, 0.17f * a);
-    else if (ajustes_player_foco) plrui_foco_claro(r, r.h * 0.5f, a);
-    else gfx_material_tv(r, 0.5f, GFX_MAT_FOCO_ACENTO, a);
+    else if (video) movfoco_acetinado(r, 1.0f, 1.0f, a);
+    else gfx_foco_pintar(r, 0.5f, 1.0f, a);
     return;
   }
   ajustes_acento(&ar, &ag, &ab);
@@ -234,12 +249,12 @@ void plrui_decimal(char *s) {
   idioma_decimal_texto(s, ajustes_idioma());
 }
 
-#define BT_H     60.0f
-#define BT_PAD   28.0f
+#define BT_H     56.0f
+#define BT_PAD   26.0f
 #define BT_ICONE 22.0f
-#define BT_VAO   12.0f
+#define BT_VAO   10.0f
 float plrui_botao_largura(const char *rotulo, const char *icone) {
-  float w = (float)txt_largura(TXT_G21B, i18n(rotulo)) + BT_PAD * 2.0f;
+  float w = (float)txt_largura(TXT_CB_22B, i18n(rotulo)) + BT_PAD * 2.0f;
   if (icone) w += BT_ICONE + BT_VAO;
   return w;
 }
@@ -247,25 +262,33 @@ static float botao(float x, float y, const char *rotulo, const char *icone, floa
   float w = plrui_botao_largura(rotulo, icone);
   GfxRect r = { x, y, w, BT_H };
   float f = anim_clamp(foco, 0.0f, 1.0f), tx = x + BT_PAD;
-  float k = anim_mistura(225.0f, (float)plrui_tinta(), plrui_tinta_f(f)) / 255.0f;
+  float kr, kg, kb;
+  if (video && layout_tv_ativo() && ajustes_foco_branco()) {
+    unsigned mt = movfoco_tinta(f, 225.0f / 255.0f);
+    kr = GFX_TOK_R(mt); kg = GFX_TOK_G(mt); kb = GFX_TOK_B(mt);
+  } else {
+    float k = anim_mistura(225.0f, (float)plrui_tinta(), plrui_tinta_f(f)) / 255.0f;
+    kr = kg = kb = k;
+  }
   // O FOCO E UMA MOLA, nao um limiar: quem chama ja anima o 0..1 (ilha.c,
   // reacao.c) e os que ainda passam 0/1 cravado simplesmente param nos extremos.
-  // Repouso esvai enquanto a pilula do acento cresce, e a tinta vai junto: a
-  // linha e branca e a cor entra no desenho, sem textura nova por passo.
+  // Repouso esvai enquanto o foco cresce, e a tinta vai junto: a linha e branca
+  // e a cor entra no desenho, sem textura nova por passo.
+  if (f < 0.995f || (layout_tv_ativo() && !ajustes_foco_branco())) {
+    float q = (layout_tv_ativo() && !ajustes_foco_branco()) ? 1.0f : (1.0f - f);
+    if (video) plrui_botao_repouso_video(r, a * q);
+    else plrui_botao_repouso(r, a * q);
+  }
   if (f > 0.005f) {
     if (video) plrui_pilula_foco_video(r, a * f);
     else plrui_pilula_foco(r, a * f);
   }
-  if (f < 0.995f) {
-    if (video) plrui_botao_repouso_video(r, a * (1.0f - f));
-    else plrui_botao_repouso(r, a * (1.0f - f));
-  }
   if (icone) {
-    gfx_icone((GfxRect){ tx, y + (BT_H - BT_ICONE) * 0.5f, BT_ICONE, BT_ICONE }, icone, k, k, k, a);
+    gfx_icone((GfxRect){ tx, y + (BT_H - BT_ICONE) * 0.5f, BT_ICONE, BT_ICONE }, icone, kr, kg, kb, a);
     tx += BT_ICONE + BT_VAO;
   }
-  { TxtLinha l = txt_linha(TXT_G21B, rotulo, 255, 255, 255, 255);
-    txt_desenhar_tom(l, tx, y + (BT_H - (float)l.h) * 0.5f, k, k, k, a); }
+  { TxtLinha l = txt_linha(TXT_CB_22B, rotulo, 255, 255, 255, 255);
+    txt_desenhar_tom(l, tx, y + (BT_H - (float)l.h) * 0.5f, kr, kg, kb, a); }
   return w;
 }
 
@@ -297,7 +320,7 @@ static float dicas(const char *const *teclas, const char *const *rotulos, int n,
     xx = pass == 0 ? 0.0f : (alinhaDir ? x - tot : x);
     for (i = 0; i < n; i++) {
       TxtLinha k = txt_linha(TXT_G14B, teclas[i], 209, 207, 204, 255);
-      TxtLinha l = txt_linha(TXT_ILHA_APOIO, rotulos[i], 128, 128, 126, 255);
+      TxtLinha l = txt_linha(TXT_ILHA_APOIO, rotulos[i], GFX_TOK_BYTES(NV_C_GLASS_FG), 255);
       float kw = (float)k.w + 18.0f;
       if (kw < 34.0f) kw = 34.0f;
       if (pass == 1 && x >= 0.0f) {
@@ -307,7 +330,7 @@ static float dicas(const char *const *teclas, const char *const *rotulos, int n,
                                 (0.30f + 0.45f * ajustes_vidro_opacidade()) * a);
         else gfx_cor(kr, 0.5f, 0.141f, 0.149f, 0.173f, a);
         txt_desenhar_alpha(k, xx + (kw - (float)k.w) * 0.5f, yc - (float)k.h * 0.5f, a);
-        txt_desenhar_alpha(l, xx + kw + 9.0f, yc - (float)l.h * 0.5f, a);
+        txt_desenhar_alpha(l, xx + kw + 9.0f, yc - (float)l.h * 0.5f, a * plrui_apoio(GFX_TOK_A(NV_C_GLASS_FG_66)));
       }
       xx += kw + 9.0f + (float)l.w + (i + 1 < n ? 22.0f : 0.0f);
     }
@@ -402,14 +425,15 @@ float plrui_seg_txt(const char *const *rotulos, const char *const *contagem, int
 static float segTexto(const char *const *rotulos, const char *const *contagem, int n, int escolhido,
                       float sel, float ed, float x, float y, float a, int leve, float alvo) {
   float w[8], cw[8], tot = SEG_PAD * 2.0f, xx;
-  float pad = leve ? 22.0f : 20.0f, gap = leve ? 10.0f : 9.0f;
-  float ih = leve ? 48.0f : SEG_IH;
+  float pad = 18.0f, gap = 8.0f;
+  float ih = SEG_IH;
   TxtLinha t[8], c[8];
   int i, vid = ajustes_vidro(), tinta = plrui_tinta();
+  (void)leve;
   if (n > 8) n = 8;
   for (i = 0; i < n; i++) {
     // A linha e branca e a cor entra no desenho: nenhum passo do foco cria textura.
-    t[i] = txt_linha(leve ? TXT_AJ_SEG : TXT_ILHA_SEG, rotulos[i], 255, 255, 255, 255);
+    t[i] = txt_linha(TXT_CB_20B, rotulos[i], 255, 255, 255, 255);
     memset(&c[i], 0, sizeof c[i]);
     w[i] = (float)t[i].w + pad * 2.0f;
     if (contagem && contagem[i] && contagem[i][0]) {
@@ -516,15 +540,22 @@ void plrui_barra_marcas(float x, float y, float w, int foco, const float *marcas
   }
 }
 
+// A camada de leitura da folha, pedida antes do vidro dela. Sobre o video ela
+// entra no proprio vidro, e plrui_folha_leitura so acende o canto.
+void plrui_folha_tampa(float a) {
+  if (!ajustes_vidro() || gfx_efeitos_leves() || gfx_efeitos_minimos()) return;
+  gfx_vidro_tampa(GFX_TOK_RGB(NV_C_GLASS_ISLAND), 0.58f * a);
+}
 void plrui_folha_leitura(GfxRect r, float raioPx, float a) {
   float raio;
+  int tampado = gfx_vidro_tampa_gasta();
   if (a <= 0.002f || r.w <= 0.0f || r.h <= 0.0f || gfx_efeitos_leves() || gfx_efeitos_minimos()) return;
   raio = fminf(0.5f, raioPx / r.h);
   if (!ajustes_vidro()) {   // no Solido fica so a luz do canto (F11-03, F11-24)
     gfx_luz_canto(r, raio, 0, 0, r.w * 0.8f, GFX_TOK_RGB(NV_C_TEXT_PRIMARY), 0.04f * a);
     return;
   }
-  gfx_cor(r, raio, GFX_TOK_RGB(NV_C_GLASS_ISLAND), 0.58f * a);
+  if (!tampado) gfx_cor(r, raio, GFX_TOK_RGB(NV_C_GLASS_ISLAND), 0.58f * a);
   gfx_luz_canto(r, raio, 0, 0, r.w * 0.8f, GFX_TOK_RGB(NV_C_TEXT_PRIMARY), 0.07f * a);
 }
 
@@ -598,6 +629,27 @@ void plrui_respira(float cx, float cy, float d, Uint32 agora, float a) {
 // Mesmo ponto que respira, numa cor de token (0xRRGGBBAA): o estado "ok" do P6c-D.
 void plrui_respira_cor(float cx, float cy, float d, Uint32 agora, float a, unsigned tok) {
   respiraCor(cx, cy, d, agora, a, GFX_TOK_RGB(tok));
+}
+
+float plrui_apoio(float al) {
+  static int ligado = -1;
+  if (gfx_hdr_ui > 0.999f || gfx_hdr_ui < 0.01f) return al;
+  if (ligado < 0) {
+    const char *e = getenv("NUVIO_OPT_OFF"); char l[256] = "";
+    FILE *f = nv_opt_arquivo();
+    if (f) { if (!fgets(l, sizeof l, f)) l[0] = 0; fclose(f); }
+    ligado = !((e && strstr(e, "apoiohdr")) || strstr(l, "apoiohdr"));
+  }
+  // Um pouco alem de 1/fator: o video que passa pelo vidro nao baixa junto com a interface.
+  return ligado ? fmaxf(al, fminf(1.0f, al / powf(gfx_hdr_ui, 1.2f))) : al;
+}
+
+void plrui_sombra_texto(float x, float y, float w, float h, float a) {
+  static int ligado = -1;
+  if (ligado < 0) { const char *e = getenv("NUVIO_OPT_ON"); ligado = e && strstr(e, "sombratexto"); }
+  if (!ligado || a < 0.01f || w <= 0.0f) return;
+  gfx_sombra_caixa((GfxRect){ x - 16.0f, y - 8.0f, w + 32.0f, h + 16.0f }, 24.0f, 0, 0, 40.0f,
+                   (unsigned)(0.72f * anim_clamp(a, 0, 1) * 255.0f));
 }
 
 void plrui_sep(float x, float yc, float a) {

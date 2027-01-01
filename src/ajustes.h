@@ -315,6 +315,8 @@ int ajustes_acento_entrada(int modo);
 // ajustes_aplicar_blob / ajustes_mesclar_blob) — como os seis acentos fixos
 // novos de 03/10, que o app web ainda nao tem.
 int  ajustes_cor_viva(void);
+int  ajustes_cor_receita(void);
+int  ajustes_pagina_corrida(void);   // 1 = Pagina corrida (no lugar da Orbita)   // 1 = o botao usa a receita unica (acetinado.h)
 // "Cor da logo": 1 = com tema dinamico, o destaque sai do logo do titulo.
 int  ajustes_cor_logo(void);
 // "Interface de vidro" (local, desligada de fabrica): 1 = paineis translucidos
@@ -337,6 +339,7 @@ void ajustes_foco_estilo_trocar(void);   // salva como nos Ajustes
 // 1 enquanto o player da TV desenha: botao em foco e branco com texto escuro, e nao a cor de destaque.
 extern int ajustes_player_foco;   // 0 = fora do player da TV, 1 = Claro, 2 = Discreto
 int  ajustes_fundo_acento(void);   // 1 = o fundo e os detalhes dos Ajustes seguem a cor de destaque
+int  ajustes_bib_fundo(void);      // 0 = Preto (fabrica), 1 = Cor de destaque (malha dos Ajustes)
 int  ajustes_foco_branco(void);    // 1 = a placa do foco e a branca (nem escura, nem na cor)
 // Calibracao da interface (calibra.h). `_k` = o fator do nivel; provar(-1,-1) desfaz.
 int   ajustes_luz_fundo(void);
@@ -344,7 +347,8 @@ int   ajustes_texto_brilho(void);
 float ajustes_luz_fundo_k(int nivel);
 float ajustes_texto_brilho_k(int nivel);
 void  ajustes_calibra_provar(int luz, int texto);
-void  ajustes_calibra_gravar(int luz, int texto);
+// Confirma os dois niveis e a marca local juntos. Em erro desfaz a previa e retorna 0.
+int   ajustes_calibra_gravar(int luz, int texto);
 int   ajustes_pediu_calibrar(void);
 int  ajustes_fil_forma(void);       // forma dos cartoes nas fileiras em Automatico, 0..7 (home.c, formaGeral; local)
 int  ajustes_cartao_acab(void);     // acabamento dos cartoes da Home: 0 Padrao, 1 Cristal, 2 Projecao (local)
@@ -508,6 +512,7 @@ int   ajustes_hero_cheio(void);         // modernHeroFullScreenBackdropEnabled
 enum { HOME_LAYOUT_MODERNA = 0, HOME_LAYOUT_PADRAO = 1, HOME_LAYOUT_DINAMICA = 2,
        HOME_LAYOUT_N = 3 };
 int   ajustes_home_layout(void);
+int   ajustes_home_rtl(void);
 int   ajustes_hero_fonte(void);         // origem local da arte do hero (ARTEHERO_*)
 // 1 = destaque/detalhe com foto diferente da do card (regra em artehero.h).
 int   ajustes_hero_arte_diferente(void);
@@ -725,6 +730,7 @@ int ajustes_sinopse_tamanho(void);
 // Main UI thread: validated VtLayout ID (vertudo.h); 0 keeps automatic behavior.
 int ajustes_colecao_exibicao(void);
 float ajustes_tamanho_ui(void);
+float ajustes_degrau_texto(void);   // 1 ou 1,15: corpo da letra pequena (txt_degrau_definir)
 int   ajustes_det_espaco(void);     // title page row spacing: 0 Compacto, 1 Normal (default), 2 Confortavel
 float ajustes_escala_texto(void);   // 0,85..1,3 (Escala de texto e componentes); 1 = de sempre
 // Settings only: 0.8/0.9/1.0, default 0.9; independent of global UI zoom.
@@ -786,6 +792,8 @@ int   ajustes_perdi(void);
 // A chave pessoal do Gemini ("" sem chave). Credencial: nunca registrar.
 const char *ajustes_perdi_chave(void);
 void ajustes_gemini_recarregar(void);   // gemini.txt mudou por outra tela (pecatv)
+// #1538: 0 = traduz da posicao atual em diante; 1 = episodio inteiro.
+int   ajustes_traducao_fluxo(void);
 int   ajustes_legenda_ass_peso(void);        // ASSPESO_* (asspeso.h): 0 Automatico, 1 Sempre completo, 2 Texto simples (local, fora do .tpk)
 int   ajustes_legenda_evitar_sdh(void);      // #743: 1 = auto-pick skips SDH/CC; parser strips SDH text if one is loaded
 int   ajustes_ass_motor(void);               // .tpk: 1 = motor novo de ASS (padrao), 0 = motor antigo
@@ -886,6 +894,8 @@ void  ajustes_definir_ocultar_filmes_vistos(int ligado);
 void  ajustes_seguro_iniciar(int caiu);
 int   ajustes_cw_ligado(void);          // continueWatchingEnabled
 int   ajustes_cw_ok_toca(void);         // OK no card: 1 = toca direto (cwOkLocal)
+int   ajustes_cw_retomar_auto(void);    // 0 = perguntar (padrao), 1 = retomar sem perguntar
+int   ajustes_cw_retomar_auto_definir(int ligado); // 1 = sucesso; 0 = valor invalido ou falha ao salvar
 int   ajustes_cw_estilo(void);          // 0 card, 1 largo (wide), 2 poster
 int   ajustes_cw_thumb_episodio(void);  // useEpisodeThumbnailsInCw
 // AJ_CWF_*: 0 = todas (conta primeiro, Trakt e — com vinculo — Simkl
@@ -930,6 +940,11 @@ int   ajustes_meta_externo(void);            // preferExternalMetaAddonDetail
 // antes); 0 (padrao) = catalogo primeiro, ver descoberta.c (metaCatalogo).
 int   ajustes_busca_celular(void);    // celular pareado no lugar do teclado: 0 = Perguntar (padrao), 1 = Sempre, 2 = Nunca
 void  ajustes_definir_busca_celular(int v);
+// "Quando so restar outro corte": o que fazer quando a fonte falha e so ha
+// fontes de outro corte. Vale so nesta TV.
+enum { OUTRO_CORTE_PERGUNTAR = 0, OUTRO_CORTE_AUTOMATICO, OUTRO_CORTE_MANUAL };
+int   ajustes_outro_corte(void);
+void  ajustes_definir_outro_corte(int v);
 int   ajustes_busca_nuvio(void);      // 0 = Primeiro (padrao), 1 = Por ultimo, 2 = Desligado (#311)
 int   ajustes_busca_origem(void);     // 0 = sem "de <fonte>" nos grupos da busca (#311)
 int   ajustes_busca_cinemeta(void);   // 0 = Cinemeta fora da busca (#231)
@@ -980,6 +995,7 @@ const char *ajustes_tmdb_idioma(void);          // "pt-BR", "en-US"… (TMDB)
 const char *ajustes_epg_pais(void);
 int ajustes_guia_ordem(void); // 0 category first, 1 account first
 int ajustes_guia_fonte(void); // 0 all, 1 Xtream, 2 M3U, 3 Stalker, 4 add-ons
+int         ajustes_tmdb_poster(void);          // opt-in por perfil nesta TV
 int         ajustes_tmdb_arte(void);            // tmdb_use_artwork
 int         ajustes_tmdb_basico(void);          // tmdb_use_basic_info
 int         ajustes_tmdb_ficha(void);           // tmdb_use_details

@@ -1,6 +1,7 @@
 // FONTEIA — ver src/fonteia.h. A parte pura nao toca em rede, SDL nem disco;
 // a assincrona dispara um fio por conjunto e nunca bloqueia o play.
 #include "fonteia.h"
+#include "recomenda.h"  // NV_AUT_TAM
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -334,10 +335,8 @@ void fonteia_permutar(int *fila, int nf, const int *rank, int pinPrimeiro) {
   }
 }
 
-// A costura completa de aplicacao, na forma exata em que o caminho real do
-// automatico (stream_primeira_boa_sessao) a usa: a ordem so entra se estiver
-// PRONTA e validada para este conjunto; a traducao de candidata para indice
-// da lista usa o mapa gravado no disparo; a preferida pregada nunca cai.
+// Permutação para candidatas intercambiáveis. O Play consulta a ordem pronta
+// diretamente e verifica a equivalência de cada par antes de movê-lo.
 int fonteia_aplicar(const char *conjunto, const int *mapa, int mapaN,
                     int *fila, int nf, int pin, int total) {
   int rank[FONTEIA_MAX], rankLista[512], i;
@@ -387,7 +386,7 @@ static char *postar(const char *url, int segs, const char *const *cab, const cha
 
 static void *fioConsulta(void *ud) {
   FonteiaJob *j = ud;
-  char base[384], url[512], aut[512], via[64], perfil[64];
+  char base[384], url[512], aut[NV_AUT_TAM], via[64], perfil[64];
   const char *cab[4];
   char *corpo, *resp = NULL;
   int status = 0, rank[FONTEIA_MAX], ok = 0, i;

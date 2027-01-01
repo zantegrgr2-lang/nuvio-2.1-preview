@@ -90,6 +90,12 @@ int  guia_programa_agora(const char *id, time_t t, EpgProg *p);
 int  guia_programas(const char *id, time_t t, EpgProg *out, int max);
 /* Hooks of the v5 main-guide screens (guiav5ui.c): ask the app to play,
  * preview or leave, reusing the pedido pipeline the app already polls. */
+// Indices da grade filtrada, na ordem prevista do movimento. -1 = sem canal.
+// So antecipa metadados. Ao sair da grade passe tres -1.
+void guia_antecipar_vizinhos(int foco, int primeiro, int segundo);
+int  guia_acionar_linha(int i, unsigned revisao, const char *id, const char *base, int automatica);
+void guia_marcar_origem_no_ar(const char *id, const char *base);
+const char *guia_canal_origem_no_ar(const char *id);
 int  guia_pedir_canal_id(const char *id);
 int  guia_pedir_preview_id(const char *id);
 void guia_fechar(void);
@@ -100,6 +106,7 @@ void guia_definir_preview(int ligado);
 void guia_definir_res_preferida(int opcao);
 // The id of the channel playing in the guide preview, or "".
 const char *guia_preview_id(void);
+const char *guia_preview_origem(void);
 
 void guia_evento(const SDL_Event *e);
 // 1 enquanto a recarga pedida pelo painel de addons de canais ainda corre com
@@ -184,6 +191,10 @@ void guia_fonte_gravar_diag(const char *id, int formato, int modo, int proxy);
 int  guia_proxy_do_canal(const char *id, int padrao);
 int  guia_modo_do_canal(const char *id, int padrao);   // VERDE no guia completo
 int  guia_item_do_canal(const char *id, const char *nome, const char *base, CatItem *it);
+// A base guardada nao existe mais: 1 = a lista ainda esta chegando, tentar de
+// novo depois; -1 = ela falhou ou nao traz o canal, abrir seria pedir ao
+// endereco morto. 0 = pode abrir. `comecar` pede a carga do guia.
+int  guia_canal_espera_lista(const char *id, const char *nome, const char *base, int comecar);
 
 // --- A CARA DO CANAL FORA DO GUIA (29/09/2026) -------------------------------
 // O player ao vivo (aovivoui.c) desenha a marca, o selo AO VIVO e a etiqueta
@@ -244,6 +255,9 @@ int guia_fonte_url_ler(int i, char *url, size_t n);
 int guia_fonte_url_trocar(int i, const char *url, char *nova, size_t n);
 int guia_vod_item(int i,G5Item *out);
 const char *guia_vod_origem(const char *source);
+/* 1 antes e 0 depois de passar por TODOS os canais no mesmo quadro: guarda, so nesse
+ * intervalo, quais fontes estao ligadas e quais categorias estao ocultas. */
+void guia_lote(int ligar);
 int  guia_canal_campos(int i, const char **id, const char **nome, const char **logo,
                        const char **cat, const char **base);
 /* Unfiltered metadata for the authenticated parental rule editor only. */
@@ -252,6 +266,7 @@ int guia_canal_logo_url(const char *id, char *dst, size_t n);
 int guia_canal_regra_campos(int i,const char **id,const char **nome,const char **logo,const char **cat,const char **base);
 
 // Bounded programme search for the Sports catalog, on the UI thread.
+unsigned guia_favoritos_revisao(void);    // sobe a cada favorito marcado ou tirado
 unsigned guia_busca_revisao(void);
 int guia_busca_elegivel(int indice);
 int guia_busca_carregando(void);

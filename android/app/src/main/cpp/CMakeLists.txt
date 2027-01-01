@@ -120,6 +120,10 @@ option(NV_PLAYER_DEBUG "Player OSD variants in Options (test build)" OFF)
 if(NV_PLAYER_DEBUG)
   target_compile_definitions(main PRIVATE NV_PLAYER_DEBUG)
 endif()
+option(NV_LAB_FUSAO_CUSTO "Home background fusion cost probe (test build)" OFF)
+if(NV_LAB_FUSAO_CUSTO)
+  target_compile_definitions(main PRIVATE NV_LAB_FUSAO_CUSTO=1)
+endif()
 option(NV_APK_LITE "Build Lite APK updater identity" OFF)
 if(NV_APK_LITE)
   target_compile_definitions(main PRIVATE NV_APK_LITE)
@@ -134,6 +138,13 @@ target_compile_options(main PRIVATE -O2 -Wno-unused-result)
 set(NV_ANDROID_AUDIO_DELAY_EXPERIMENT ON CACHE BOOL "compiles the local audio/video offset")
 if(NV_ANDROID_AUDIO_DELAY_EXPERIMENT)
   target_compile_definitions(main PRIVATE NV_ANDROID_AUDIO_DELAY_EXPERIMENT=1)
+endif()
+
+# PROTOTIPO da qualidade adaptavel (src/qualadapt.h): 0 fora, 1 so depois de
+# falha real, 2 tambem a troca preventiva. Em 0 nada e compilado.
+set(NV_QUALIDADE_ADAPTAVEL 0 CACHE STRING "lower-bitrate version of the same file (prototype)")
+if(NV_QUALIDADE_ADAPTAVEL GREATER 0)
+  target_compile_definitions(main PRIVATE NV_QUALIDADE_ADAPTAVEL=${NV_QUALIDADE_ADAPTAVEL})
 endif()
 
 # Chaves (-D) do tools/env.sh. Sem o arquivo, ou com chave vazia, o build sai

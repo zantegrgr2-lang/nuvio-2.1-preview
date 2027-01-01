@@ -15,6 +15,12 @@ enum { PLR_TOM_INFO = 0, PLR_TOM_LIMITE, PLR_TOM_NOVO, PLR_TOM_FALHA, PLR_TOM_FE
 #include "faroltexto.h"
 #include "fontefalha.h"
 #include "player_recuperacao.h"
+#include "playmotivo.h"
+static PlayMotivo ultimoMotivoPlay;
+static int folhasPlay;
+static void player_inicio_motivo(PlayMotivo m) { ultimoMotivoPlay = m; }
+static void player_inicio_folha(void) { folhasPlay++; }
+static int stream_n(void) { return 4; }
 void stream_filtro_atualizar(void) {}
 
 void farol_registrar_acao(int acao) { (void)acao; }
@@ -32,6 +38,11 @@ int stream_farol_fontes(FarolFonteLinha *d, int m, unsigned *g) {
   d[0] = (FarolFonteLinha){ .indice = 1, .atual = 1 };
   d[1] = (FarolFonteLinha){ .indice = 0, .ok = 1 };
   return 2;
+}
+static int semContinuidade;
+int stream_farol_fontes_auto(FarolFonteLinha *d, int m, unsigned *g, int nivel) {
+  (void)nivel;
+  return semContinuidade ? 0 : stream_farol_fontes(d, m, g);
 }
 int stream_farol_trocar(int i, unsigned g) {
   assert(i == 0 && g == geracaoFonte);
@@ -57,7 +68,7 @@ static void testa_acao_automatica_e_frases(void) {
   assert(farol_conserto_acao_automatica(FAROL_A_RECONECTAR_REDE) == 1);
   assert(farol_conserto_acao_automatica(FAROL_A_LIMPAR_CACHE) == 1);
   assert(farol_conserto_acao_automatica(FAROL_A_BUFFER_MAIOR) == 1);
-  assert(farol_conserto_acao_automatica(FAROL_A_DESLIGAR_HDR) == 1);
+  assert(farol_conserto_acao_automatica(FAROL_A_DESLIGAR_HDR) == 0);
   assert(farol_conserto_acao_automatica(FAROL_A_ISOLAR_ADDON) == 1);
 
   assert(farol_conserto_acao_automatica(FAROL_A_NENHUMA) == 0);
@@ -182,19 +193,24 @@ static PlrRecuperacao player_recuperacao_automatica(void) {
 static void player_recuperacao_restaurar(PlrRecuperacao estado) { esperaTV = estado; }
 static double fonteFalhaPos, videoAmostra = 42.0, posAberta;
 static int fonteVODAutomatica, folhaParaTocar, aguardandoFonte;
-static int playerAberto = 1;
+static int playerAberto = 1, playerMini, falhaVODOrientada;
 static FarolRegra regra;
 static FarolVeredito veredito = { .regra = &regra };
 
 Uint32 SDL_GetTicks(void) { return gAgora; }
 static int stream_atual(void) { return 0; }
-static const void *stream_item(int i) { return i == 0 ? &regra : NULL; }
+typedef struct { int foraCache, cacheNativo; } Stream;
+static Stream fonteAtual;
+static const Stream *stream_item(int i) { return i == 0 ? &fonteAtual : NULL; }
 static int video_pronto(void) { return videoAtivo; }
 static int decoderFalhou, playerFalhou;
 static int video_falhou(void) { return decoderFalhou; }
 static int player_fonte_falhou(void) { return playerFalhou; }
 static int fonteVODRetentou, reconectando, folhaAberta, guiaAberto, nGuias;
 static int fonteVODTentativas, fonteFalhaAutoHealMotivo, fonteEscolhida, listaParcial, bloqueada;
+static int fonteEsgotadaMotivo, semInternet, errosGenericos;
+static const char *erroTitulo = "";
+static int rede_saude_offline(void) { return semInternet; }
 static unsigned stream_lista_geracao(void) { return geracaoFonte; }
 static int addons_busca_parcial(void) { return listaParcial; }
 static int stream_regra_bloqueou(void) { return bloqueada; }
@@ -220,6 +236,7 @@ static double video_pos_amostra(Uint64 *ms) { (void)ms; return videoAmostra; }
 static int video_tocando(void) { return videoAtivo; }
 static double player_posicao_seg(void) { return 17.0; }
 static int player_aberto(void) { return playerAberto; }
+static int player_mini_ativo(void) { return playerMini; }
 static int player_retido(void) { return 0; }
 static const char *player_id_canal(void) { return ""; }
 static int player_indice(void) { return 7; }
@@ -252,10 +269,14 @@ static int farolacao_rede_acao_valida(int a) { return a == FAROL_A_LIMPAR_CACHE;
 static int farolacao_rede_executar(int a, int persistir) { (void)a; (void)persistir; return 1; }
 static int farolacao_rede_buffer_maior_ativo(void) { return 0; }
 enum { FAAD_OK = 1 };
-static int farolacao_addon_isolar_lento(void) { return 0; }
-static void buscarParaPlayerModo(int m) { (void)m; }
-static void player_erro_fonte_motivo(const char *a, const char *b) { (void)a; (void)b; }
-static void player_erro_fonte(void) {}
+static int isolavel, buscas;
+static int farolacao_addon_isolar_lento(void) { return isolavel; }
+static void buscarParaPlayerModo(int m) { (void)m; buscas++; }
+static const char *erroDica;
+static void player_erro_fonte_motivo(const char *a, const char *b) { erroTitulo = a; erroDica = b; }
+static int foraDoCache;
+static int debrid_fora_de_cache(void) { return foraDoCache; }
+static void player_erro_fonte(void) { errosGenericos++; }
 static void nomeParaFolha(void) {}
 static void stream_folha_abrir(void) {}
 static void stream_folha_contexto(const char *t) { (void)t; }
@@ -265,6 +286,19 @@ static void player_toast_ex(const char *a, Uint32 ms, const char *b, int c) {
 static int farolilha_conserto(int a, int b) { (void)a; (void)b; return 1; }
 int farol_julgar(int s) { (void)s; regra.acao = acaoPrincipal; regra.acaoAlt = acaoAlternativa; return 1; }
 const FarolVeredito *farol_veredito(void) { return &veredito; }
+
+// So resta outro corte: a decisao real esta em fontefalha_playback.
+enum { OUTRO_CORTE_PERGUNTAR = 0, OUTRO_CORTE_AUTOMATICO, OUTRO_CORTE_MANUAL };
+static int outroCorteResolvido, cabeCorte, corteAjuste, corteAvisos, perguntas;
+static int resolverOutroCorte(int motivo) {
+  assert(motivo);
+  if (!cabeCorte) return 0;
+  perguntas++;
+  return outroCorteResolvido = 1;
+}
+static int ajustes_outro_corte(void) { return corteAjuste; }
+static int stream_troca_de_corte(int origem, int destino) { (void)origem; (void)destino; return cabeCorte; }
+static void avisarOutroCorte(void) { corteAvisos++; }
 
 #include "autoheal_app.inc"
 
@@ -294,6 +328,10 @@ static void testa_continuidade_vod(void) {
   assert(!nGuias);
   playerFalhou = 0; orientarFalhaVOD();
   playerFalhou = 1; orientarFalhaVOD(); orientarFalhaVOD();
+  assert(nGuias == 1);
+  // Voltar do PiP com o mesmo erro nao abre o guia uma segunda vez.
+  playerAberto = 0; playerMini = 1; orientarFalhaVOD();
+  playerAberto = 1; playerMini = 0; orientarFalhaVOD();
   assert(nGuias == 1);
   playerFalhou = 0; orientarFalhaVOD();
   fonteFalhaPos = -1.0; fonteVODRetentou = 0;
@@ -351,7 +389,7 @@ static void testa_troca_fonte_retoma_posicao(void) {
   // The decoder can still report ready while resetting its clock on error.
   fonteFalhaPos = 1122.5;
   decoderFalhou = 1;
-  const double reset[] = {0.0, -1.0, NAN, INFINITY};
+  const double reset[] = {0.0, 0.2, -1.0, NAN, INFINITY};
   for (unsigned i = 0; i < sizeof reset / sizeof reset[0]; i++) {
     videoAmostra = reset[i];
     videoAtivo = fonteTrocada = 1;
@@ -494,6 +532,109 @@ static void testa_esgotamento_da_verificacao_vod(void) {
   senseCancelarConserto();
 }
 
+static void testa_causa_da_fila_esgotada(void) {
+  farolanel_zerar();
+  geracaoFonte = 23;
+  // O Sense nao assumiu (player fechado): a causa fica para o cartao.
+  playerAberto = 0; aguardandoFonte = 2;
+  fonteEsgotadaMotivo = 0; fonteFalhaAutoHealMotivo = 2;
+  concluirProximaVOD(-1, 1, geracaoFonte);
+  assert(fonteEsgotadaMotivo == 2 && aguardandoFonte == 2);
+  // Lista trocada, parcial, regra, folha aberta, pedido manual ou candidata
+  // encontrada nao herdam motivo.
+  fonteEsgotadaMotivo = 0; fonteFalhaAutoHealMotivo = 2;
+  concluirProximaVOD(-1, 1, geracaoFonte - 1);
+  assert(!fonteEsgotadaMotivo);
+  int *impede[] = { &listaParcial, &bloqueada, &folhaAberta };
+  for (unsigned i = 0; i < sizeof impede / sizeof impede[0]; i++) {
+    *impede[i] = 1; fonteFalhaAutoHealMotivo = 2;
+    concluirProximaVOD(-1, 1, geracaoFonte);
+    assert(!fonteEsgotadaMotivo);
+    *impede[i] = 0;
+  }
+  concluirProximaVOD(-1, 1, geracaoFonte);
+  assert(!fonteEsgotadaMotivo);
+  fonteFalhaAutoHealMotivo = 2;
+  concluirProximaVOD(1, 1, geracaoFonte);
+  assert(!fonteEsgotadaMotivo);
+  // O Sense assumiu: nada de cartao por cima do conserto.
+  playerAberto = 1; videoAtivo = 1; aguardandoFonte = 2;
+  acaoPrincipal = FAROL_A_PROXIMA_FONTE; acaoAlternativa = FAROL_A_NENHUMA;
+  fonteFalhaAutoHealMotivo = 2;
+  concluirProximaVOD(-1, 1, geracaoFonte);
+  assert(!fonteEsgotadaMotivo && !aguardandoFonte);
+  senseCancelarConserto();
+  fonteTrocada = 0;
+  geracaoFonte = 0;
+}
+
+// Sem internet, prazo e pouco dado nao sao culpa da fonte.
+static void testa_escalada_sem_internet(void) {
+  semInternet = 1;
+  for (int m = 2; m <= 3; m++) {
+    erroTitulo = "";
+    senseEscalarErroVOD(m);
+    assert(!strcmp(erroTitulo, "A TV está sem internet."));
+  }
+  int antes = errosGenericos; erroTitulo = "";
+  senseEscalarErroVOD(1);
+  assert(errosGenericos == antes + 1 && !*erroTitulo);
+  semInternet = 0;
+  senseEscalarErroVOD(2);
+  assert(!strcmp(erroTitulo, "A fonte não respondeu a tempo."));
+  assert(strstr(erroDica, "Teste de velocidade"));
+  foraDoCache = 1;   // ha torrent fora do cache, mas a que caiu e direta: vale o conselho
+  senseEscalarErroVOD(3);
+  assert(strstr(erroDica, "Teste de velocidade"));
+  fonteAtual.foraCache = 1;   // caiu o proprio torrent fora do cache
+  senseEscalarErroVOD(3);
+  assert(!strcmp(erroTitulo, "A fonte respondeu, mas não entregou dados suficientes."));
+  assert(!strcmp(erroDica, "As fontes torrent desta lista não estão no cache do debrid"));
+  fonteAtual.cacheNativo = 1;   // o add-on ja a serve do cache dele: nao e a causa
+  senseEscalarErroVOD(3);
+  assert(strstr(erroDica, "Teste de velocidade"));
+  foraDoCache = fonteAtual.foraCache = fonteAtual.cacheNativo = 0;
+}
+
+// O Sense nao resolveu e so resta outro corte: pergunta, sem cartao nem folha.
+static void testa_escalada_vira_pergunta(void) {
+  for (int fila = 0; fila < 2; fila++) {
+    farolanel_zerar();
+    folhaParaTocar = errosGenericos = perguntas = outroCorteResolvido = 0; erroTitulo = "";
+    cabeCorte = 1; videoAmostra = 42.0; videoAtivo = 1;
+    acaoPrincipal = FAROL_A_TROCAR_FAIXA; acaoAlternativa = FAROL_A_NENHUMA;
+    assert(senseTentarAutoHeal(1));
+    gAgora += FAROL_CONSERTO_PRAZO_MS;
+    if (fila) {
+      aguardandoFonte = 2;
+      assert(senseTentarAutoHealEsgotamento(FONTEFALHA_FIM, 1));
+      assert(!aguardandoFonte);
+    } else senseAvancarConserto(gAgora);
+    assert(perguntas == 1 && farol_conserto_estado(&senseConserto) == FCS_OCIOSO);
+    assert(!folhaParaTocar && !errosGenericos && !*erroTitulo);
+  }
+  // Troca pelo Sense para outro corte: dita so no Automatico.
+  for (int a = OUTRO_CORTE_PERGUNTAR; a <= OUTRO_CORTE_AUTOMATICO; a++) {
+    corteAjuste = a; corteAvisos = 0; geracaoFonte = 41 + (unsigned)a; videoAtivo = 1;
+    acaoPrincipal = FAROL_A_PROXIMA_FONTE;
+    assert(senseTentarAutoHeal(1));
+    despacharTrocaFonte();
+    assert(corteAvisos == (a == OUTRO_CORTE_AUTOMATICO));
+    senseCancelarConserto(); fonteTrocada = 0;
+  }
+  cabeCorte = corteAjuste = 0; geracaoFonte = 0;
+}
+
+static void testa_troca_incompativel(void) {
+  geracaoFonte = 31;
+  semContinuidade = isolavel = 1;
+  fonteTrocada = buscas = 0;
+  assert(!senseExecutarConserto(FAROL_A_PROXIMA_FONTE));
+  assert(!senseExecutarConserto(FAROL_A_ISOLAR_ADDON));
+  assert(!buscas && !fonteTrocada);
+  assert(farolExecutarAcaoApp(FAROL_A_PROXIMA_FONTE, 0) && fonteTrocada);
+}
+
 int main(void) {
   testa_acao_automatica_e_frases();
   testa_bypass_outro_formato();
@@ -507,6 +648,10 @@ int main(void) {
   testa_troca_fonte_observa_posicao();
   testa_autoheal_apos_exaurir_fontes();
   testa_esgotamento_da_verificacao_vod();
+  testa_causa_da_fila_esgotada();
+  testa_escalada_sem_internet();
+  testa_escalada_vira_pergunta();
+  testa_troca_incompativel();
   printf("farol_autoheal: ok\n");
   return 0;
 }

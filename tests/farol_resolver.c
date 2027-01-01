@@ -92,7 +92,7 @@ static int c_envioChamadas;
 static int aberto, saindo, pediuSair;
 static int temFixo, canalSessao, epT, epE;
 static CatItem itemFixo, itemCanal;
-static uint64_t itemSessao = 1, c_perfilSessao = 1;
+static uint64_t itemIdentidade = 1, c_identidade = 1;
 static FarolErro ultimoFarol;
 static int temUltimoFarol, ultimoFarolDebrid;
 static uint64_t ultimoFarolAddonId;
@@ -102,7 +102,7 @@ static char ultimaFonteUrl[NV_MEDIA_URL_MAX];
 static int ultimaFonteTemCabs;
 static int ultimaFonteTemItem, ultimaFonteIdx, ultimaFonteEpT, ultimaFonteEpE;
 static CatItem ultimaFonteItem;
-static uint64_t ultimaFonteSessao;
+static uint64_t ultimaFonteIdentidade;
 static char c_videoCabs[256];
 static int c_tocarInternoN;
 static int erroFonte;
@@ -196,7 +196,8 @@ void player_erro_fonte_motivo(const char *titulo, const char *dica) {
   snprintf(erroDica, sizeof erroDica, "%s", dica ? dica : "");
   resolverregra_falha_registrar(RES_T_FONTE, erroTitulo, erroDica, linhaEp, (long)time(NULL));
 }
-static int nv_perfil_sessao_atual(uint64_t s) { return s == c_perfilSessao; }
+uint64_t perfis_identidade_geracao(void) { return c_identidade; }
+static int itemIdentidadeAtual(void) { return c_identidade == itemIdentidade; }
 
 // ------------------------------------------------------------------- stubs
 const char *i18n(const char *s) { return s; }
@@ -467,6 +468,7 @@ float gfx_escala(void) { return 1.0f; }
 float gfx_escala_entrar(void) { return 1.0f; }
 void gfx_escala_sair(float a) { (void)a; }
 float gfx_escala_txt(void) { return 1.0f; }
+float gfx_escala_tela_txt(void) { return 1.0f; }
 float gfx_escala_txt_entrar(void) { return 1.0f; }
 int ponteiro_ativo(void) { return 0; }
 void ponteiro_alvo(float x, float y, float w, float h, PonteiroFn fo, PonteiroFn at, int a, int b) { (void)x; (void)y; (void)w; (void)h; (void)fo; (void)at; (void)a; (void)b; }
@@ -635,6 +637,8 @@ int cat_indice_reabrir(int idx, const CatItem *copia) {
 }
 
 // Inclui os trechos REAIS de producao extraidos de src/player.c e src/app.c.
+static char pfUrl[1];   // ponto pela legenda: desligado aqui
+static void pfSair(void) {}
 #include "farol_prod_bridge.inc"
 
 #ifndef FAROL_BRIDGE_TEM_TENTATIVA
@@ -692,13 +696,13 @@ static void zerar(void) {
   c_envio.disponivel = 0;
   aberto = saindo = pediuSair = 0;
   temFixo = canalSessao = epT = epE = 0;
-  itemSessao = c_perfilSessao = 1;
+  itemIdentidade = c_identidade = 1;
   temUltimoFarol = 0; ultimoFarolDebrid = 0; ultimoFarolAddonId = 0;
   farolTentativaSeq = ultimaFonteTentativa = ultimoFarolTentativa = 0;
   ultimoFarolSeq = 0;
   ultimaFonteUrl[0] = 0; ultimaFonteTemCabs = 0; c_videoCabs[0] = 0;
   ultimaFonteTemItem = 0; memset(&ultimaFonteItem, 0, sizeof ultimaFonteItem);
-  ultimaFonteIdx = -1; ultimaFonteEpT = 0; ultimaFonteEpE = 0; ultimaFonteSessao = 0;
+  ultimaFonteIdx = -1; ultimaFonteEpT = 0; ultimaFonteEpE = 0; ultimaFonteIdentidade = 0;
   erroFonte = 0; erroTitulo[0] = 0; erroDica[0] = 0; linhaEp[0] = 0;
   esperandoFonte = visivel = tocando = soBarra = erroBotao = mini = 0;
   c_travaBloq = 0; c_travaManualAutorizada = 0;
@@ -958,6 +962,12 @@ int main(void) {
                FC_FORMATO, 0, "m3_4003");
   farol_ev(FM_PLAYER, FE_ERRO_FONTE, 2, FS_CAUSA_FORMATO, 0, "m3_4003");
   farol_ev(FM_PLAYER, FE_ERRO_FONTE, 2, FS_CAUSA_FORMATO, 0, "m3_4003");
+  assert(player_externo_disponivel() == 1);
+  // O cartao segue a identidade: outro perfil ou outra conta fecham a oferta.
+  // Um token renovado avanca so a sessao e nao passa por aqui.
+  c_identidade++;
+  assert(player_externo_disponivel() == 0);
+  c_identidade--;
   assert(player_externo_disponivel() == 1);
   resolver_abrir();
   resolver_teste_testar(RES_S_NAO_COMECA);

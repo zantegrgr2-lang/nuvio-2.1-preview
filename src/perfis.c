@@ -3,6 +3,7 @@ void servidores_perfil_trocou(void);   // servidores.c: cancel in-flight work, l
 #include "sessao.h"
 #include "nuvem.h"
 #include "dados.h"
+#include "ialegtrad_arquivos.h"
 #include "fileiras.h"   /* fil_definir_perfil: a escolha de fileiras e por perfil */
 #include "homefil.h"
 // fontepref_definir_perfil DECLARADA A MAO, e nao por #include: fontepref.h
@@ -37,6 +38,7 @@ extern void senseregras_apagar_perfil(int) __attribute__((weak_import));
 extern void senseregras_esquecer(void) __attribute__((weak_import));
 extern void sensebyok_esquecer_tudo(void) __attribute__((weak_import));
 extern void avatar_store_apagar_perfil(int indice) __attribute__((weak_import));
+extern void farolconsent_esquecer_perfil(int indice) __attribute__((weak_import));
 #elif defined(__GNUC__) || defined(__clang__)
 #pragma weak sensesofa_reavaliar
 #pragma weak senseregras_apagar_perfil
@@ -47,10 +49,27 @@ extern void senseregras_apagar_perfil(int);
 extern void senseregras_esquecer(void);
 extern void sensebyok_esquecer_tudo(void);
 extern void avatar_store_apagar_perfil(int indice) __attribute__((weak));
+extern void farolconsent_esquecer_perfil(int indice) __attribute__((weak));
 #endif
+
+static void esquecerPermissaoDaVaga(int indice) {
+#if defined(__GNUC__) || defined(__clang__)
+  if (farolconsent_esquecer_perfil) farolconsent_esquecer_perfil(indice);
+#else
+  (void)indice;
+#endif
+}
+
+static void esquecerPerfilRemovido(int indice) {
+  esquecerPermissaoDaVaga(indice);
+  ialegtrad_cache_esquecer_perfil(indice);
+}
 
 static _Atomic uint64_t sessaoGeracao = 1;
 static _Atomic uint64_t identidadeGeracao = 1;
+// Primeira sessao da identidade em uso. Dela ate a sessao atual so houve
+// renovacao de token: o mesmo dono, com as mesmas fontes.
+static _Atomic uint64_t sessaoBase = 1;
 // Versão local das mutações de perfil. Uma consulta que começou antes de um
 // push/delete local não pode publicar a lista antiga depois dele: isso tanto
 // reverteria a interface quanto faria a limpeza de avatares confundir um
@@ -112,6 +131,19 @@ static int perfis_identidade_travar(uint64_t geracao) {
   pthread_mutex_unlock(&sessaoTrava);
   return 0;
 }
+uint64_t perfis_fonte_base(void) {
+  return atomic_load_explicit(&sessaoBase, memory_order_acquire);
+}
+int perfis_fonte_atual(uint64_t geracao) {
+  return geracao >= perfis_fonte_base() && geracao <= perfis_sessao_geracao();
+}
+int perfis_fonte_travar(uint64_t geracao) {
+  pthread_once(&sessaoUmaVez, sessaoTravaIniciar);
+  pthread_mutex_lock(&sessaoTrava);
+  if (perfis_fonte_atual(geracao)) return 1;
+  pthread_mutex_unlock(&sessaoTrava);
+  return 0;
+}
 void perfis_sessao_destravar(void) { pthread_mutex_unlock(&sessaoTrava); }
 void perfis_ao_abrir_sessao(void (*antes)(void)) { sessaoAntes = antes; }
 static void sessaoAvancar(void) {
@@ -121,6 +153,8 @@ static void sessaoAvancar(void) {
 static void identidadeAvancar(void) {
   uint64_t g = atomic_fetch_add_explicit(&identidadeGeracao, 1, memory_order_acq_rel) + 1;
   if (!g) atomic_fetch_add_explicit(&identidadeGeracao, 1, memory_order_acq_rel);
+  // A base sobe antes da sessao: nenhum leitor aceita o dono anterior no meio.
+  atomic_store_explicit(&sessaoBase, perfis_sessao_geracao() + 1, memory_order_release);
   sessaoAvancar();
 }
 void perfis_invalidar_sessao(void) {
@@ -610,7 +644,10 @@ publicar:
     perfis_sessao_destravar();
     return quantidade;
   }
-  if(dono[0] && strcmp(dono,novoDono))admin_pin_esquecer();
+  if (dono[0] && strcmp(dono, novoDono)) {
+    admin_pin_esquecer();
+    ialegtrad_cache_esquecer();
+  }
   int avataresOrfaos[CONTA_PERFIL_MAX];
   int nAvataresOrfaos = 0;
   for (int i = 0; i < n; i++) {
@@ -618,6 +655,19 @@ publicar:
     while (j < novos && tmp[j].indice != lista[i].indice) j++;
     if (j == novos && nAvataresOrfaos < CONTA_PERFIL_MAX)
       avataresOrfaos[nAvataresOrfaos++] = lista[i].indice;
+  }
+  // Um índice pode pertencer a outra pessoa após uma exclusão. Uma edição
+  // do nome, uma leitura do cache ou o primeiro carregamento não são criação.
+  if (listaDaRede && n && (!dono[0] || !strcmp(dono, novoDono))) {
+    for (int i = 0; i < nAvataresOrfaos; ++i) {
+      ialegtrad_cache_esquecer_perfil(avataresOrfaos[i]);
+      esquecerPermissaoDaVaga(avataresOrfaos[i]);
+    }
+    for (int i = 0; i < novos; ++i) {
+      int j = 0;
+      while (j < n && lista[j].indice != tmp[i].indice) j++;
+      if (j == n) esquecerPermissaoDaVaga(tmp[i].indice);
+    }
   }
   memcpy(lista, tmp, sizeof lista); n = novos;
   snprintf(dono, sizeof dono, "%s", novoDono);
@@ -1072,6 +1122,7 @@ int perfis_remover(int indice) {
   jsw_livre(&w);
   ok = r && st >= 200 && st < 300;
   free(r);
+  if (ok) esquecerPerfilRemovido(indice);
   if (ok && senseregras_apagar_perfil) senseregras_apagar_perfil(indice);
 #if defined(__GNUC__) || defined(__clang__)
   if (ok && avatar_store_apagar_perfil) avatar_store_apagar_perfil(indice);
@@ -1095,6 +1146,11 @@ int perfis_editar_sessao(uint64_t identidade, const char *usuario, const char *j
   char *r = rpcPerfisCorpo(&pedido, rpc, corpo, &st);
   int ok = r && st >= 200 && st < 300;
   free(r);
+  // Mesmo que a releitura falhe, o servidor já confirmou a exclusão.
+  if (ok && apagar && pedidoTravar(&pedido)) {
+    if (pedidoPerfisAtual(&pedido)) esquecerPerfilRemovido(apagar);
+    perfis_sessao_destravar();
+  }
   if (ok) puxarPerfis(&pedido);
   memset(pedido.jwt, 0, sizeof pedido.jwt);
   return ok;

@@ -3,6 +3,7 @@
 #include "stub_perfisessao.h"
 #include "../src/app.c"
 #include "stub_m3u.h"
+#include "stub_outro_corte.h"
 #include "fontesmortas.h"
 #include <assert.h>
 
@@ -115,7 +116,7 @@ const char *extras_ficha_classificacao(void) { return ""; }
 int fontepref_guardar(const char *id, const Stream *s) { (void)id; (void)s; return 1; }
 void fontepref_id_base(const char *id, char *dst, unsigned n) { snprintf(dst, n, "%s", id); }
 void glem_aviso_curto(const char *s) { (void)s; }
-void juntos_escolher_titulo(const char *a, int b, int c, const char *d, const char *e) { (void)a;(void)b;(void)c;(void)d;(void)e; }
+int juntos_escolher_titulo(const char *a, int b, int c, const char *d, const char *e) { (void)a;(void)b;(void)c;(void)d;(void)e; return 0; }
 void juntos_fonte_escolhida(void) {}
 const JsMotor *juntos_motor(void) { return NULL; }
 int juntos_no_player(void) { return 0; }

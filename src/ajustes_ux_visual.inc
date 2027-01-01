@@ -6,6 +6,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_KIT_HOME: return "aj_layout-dashboard";
     case AJ_KIT_HOME_REMOVER: return "aj_trash-2";
     case AJ_HOME_LAYOUT: return "aj_layout-dashboard";
+    case AJ_HOME_RTL: return "aj_arrow-left-right";
     case AJ_LANDSCAPE: return "aj_layout-dashboard";
     case AJ_HERO: return "aj_layout-dashboard";
     case AJ_HERO_CHEIO: return "aj_layout-dashboard";
@@ -39,7 +40,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_CW_ORDEM: return "aj_rotate-ccw-clock";
     case AJ_CW_NAO_EXIBIDOS: return "aj_rotate-ccw-clock";
     case AJ_CW_FURTHEST: return "aj_rotate-ccw-clock";
-    case AJ_CW_RETIDO_TAMBEM: return "aj_rotate-ccw-clock";
+    case AJ_CW_RETIDO_TAMBEM: case AJ_CW_RETOMAR_AUTO: return "aj_rotate-ccw-clock";
     case AJ_RAIL_MODERNA: return "aj_panel-left";
     case AJ_RAIL: return "aj_panel-left";
     case AJ_MENU_TOPO: return "aj_panel-top";
@@ -78,6 +79,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_HERO_FUNDO: return "aj_image";
     case AJ_HERO_ARTE_DIF: return "aj_image";
     case AJ_POSTER_PROV: return "aj_image";
+    case AJ_TMDB_POSTER:
     case AJ_ADDON_POSTER: return "aj_image";
     case AJ_ADDON_FUNDO: return "aj_image";
     case AJ_ADDON_LOGO: return "aj_image";
@@ -142,6 +144,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_FONTE_MANUAL: return "aj_list-video";
     case AJ_FONTE_AUTO: return "aj_list-video";
     case AJ_FONTE_REPOR: return "aj_list-video";
+    case AJ_OUTRO_CORTE: return "aj_list-video";
     case AJ_FONTE_PREPARAR: return "aj_download";
     case AJ_FONTE_PRECARREGAR: return "aj_download";
     case AJ_RETOMADA_MORNA: case AJ_MANTER_PRAZO: return "aj_rotate-ccw-clock";
@@ -230,7 +233,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_DEBRID_LIGADO: return "aj_key";
     case AJ_ADDONS_LIGADO: return "aj_puzzle";
     case AJ_LEG_ESTILO_LIGADO: return "aj_captions";
-    case AJ_LEG_MOSTRAR: case AJ_LEG_LINGUA: case AJ_LEG_LINGUA2: case AJ_LEG_FORCADA: case AJ_LEG_EVITAR_SDH: case AJ_LEG_TEMPORARIA: case AJ_LEG_ASS_PESO: return "aj_captions";
+    case AJ_LEG_MOSTRAR: case AJ_LEG_LINGUA: case AJ_LEG_LINGUA2: case AJ_LEG_FORCADA: case AJ_LEG_EVITAR_SDH: case AJ_LEG_TEMPORARIA: case AJ_TRAD_FLUXO: case AJ_LEG_ASS_PESO: return "aj_captions";
     case AJ_CACHE_SEEK: return "aj_database";
     case AJ_MODO_NOITE: return "aj_moon";
     case AJ_TAM_MAX: case AJ_TAM_MIN: return "aj_database";

@@ -5,6 +5,7 @@
 #include "proximo.h"
 #include "fontecache.h"
 #include "proximopreparo.h"
+#include "perfisessao.h"
 #include "jfid.h"
 #include "idioma.h"
 #include "idiomacod.h"
@@ -258,6 +259,23 @@ void posplay_fechar(void) {
 #endif
 }
 
+// Outra coisa tomou a tela (a pergunta do outro corte, a folha de Fontes sem
+// video): o cartao sai na hora, para a contagem e solta o pedido. Diferente de
+// posplay_fechar, conserva o "Voltar" ja dado neste titulo. Zera o desenho
+// aqui porque, recolhido, posplay_atualizar nao roda e ele ficaria parado.
+void posplay_recolher(void) {
+  if (temPedidoEpisodio()) dispensado = 0;   // o pedido nao foi atendido
+  cancelarPreparo(0);
+  proximopreparo_cancelar();
+  preTentou = preVideoTentou = preVideoRenovou = 0;
+  pedT = pedE = 0; pedTitulo = -1;
+  pedAutomatico = automaticoEntregue = 0;
+  visivel = 0; zerarContagem(); foco = 0;
+  pausadoAval = 0; escurecerFator = 1.0f;
+  anim = 0.0f; curva = (PlrCurvaAnim){0};
+}
+int posplay_na_tela(void) { return visivel || anim > 0.0f; }
+
 static void cancelarAutomatico(void) {
   zerarContagem();
   if (pedAutomatico) {
@@ -298,6 +316,7 @@ void posplay_troca_manual(void) {
 // mas a contagem nao volta enquanto a pessoa ainda esta na mesma janela.
 void posplay_recuar(void) {
   cancelarAutomatico();
+  cancelarPreparo(0);
   proximopreparo_cancelar();
   recuou = 1;
 }
@@ -376,23 +395,42 @@ static void prepararProximo(int ehSerie, double resta) {
   if (!ehSerie || !ci || jfid_e(ci->imdb)) {
     proximopreparo_cancelar(); return;
   }
-  addons_capturar_escopo(&escopo);
   int video = ajustes_fonte_precarregar() && !ajustes_fonte_manual();
-  if ((!ajustes_fonte_preparar() && !video) || ((preTentou || preVideoTentou) &&
+  // passo ja descartou o trabalho nativo desativado. Nao invalidar outra
+  // vez um Next que acabou de migrar para a busca normal por troca de rede.
+  if (!ajustes_fonte_preparar() && !video) {
+    if (preTentou || preVideoTentou) cancelarPreparo(1);
+    return;
+  }
+  int iniciou = preTentou || preVideoTentou;
+  if (iniciou) addons_capturar_escopo(&escopo);
+  if (iniciou &&
       (escopo.geracao != preEscopo.geracao || escopo.addons != preEscopo.addons ||
-       escopo.perfil != preEscopo.perfil || escopo.sessao != preEscopo.sessao ||
-       strcmp(escopo.conta, preEscopo.conta)))) {
+       escopo.perfil != preEscopo.perfil || !nv_perfil_fonte_mesma(escopo.sessao, preEscopo.sessao) ||
+       strcmp(escopo.conta, preEscopo.conta))) {
     cancelarPreparo(1);
     proximopreparo_cancelar();
     return;
   }
-  // Uma renovacao, 10 s antes da contagem final: o preparo feito antes dos
-  // creditos pode ter expirado. Nao consulta periodicamente durante o episodio.
+  // Uma renovacao, 10 s antes do cartao ou da contagem final. A contagem
+  // pode terminar muito antes do fim do arquivo quando ha creditos longos.
   // O video ganha um minuto antes da janela para consultar os scrapers e
   // carregar amostras; o preparo antigo de metadados conserva os seus 10 s.
-  if ((!video && (preTentou == 2 || (preTentou && resta > ajustes_proximo_contagem() + 10.0))) ||
-      dispensado || recuou || aguardaBusca || durEstavel < PP_DUR_ESTAVEL_S ||
-      !player_janela_proximo(video ? 60.0 : 10.0)) return;
+  if (dispensado || recuou || aguardaBusca || durEstavel < PP_DUR_ESTAVEL_S) return;
+  if (!video && preTentou && fecharEm && ajustes_proximo_auto())
+    resta = fmin(resta, restaContagem(ultimoAgoraPP) / 1000.0);
+  // A lista vale 30 s. Com contagem longa, aguardar os 10 s finais para
+  // que a unica renovacao tambem cubra a entrega ao roteador.
+  int pertoDoFim = iniciou && resta <= (video ? ajustes_proximo_contagem() + 10.0 : 10.0);
+  if ((video && preVideoRenovou) || (!video && (preTentou == 2 || (preTentou && !pertoDoFim)))) return;
+  double janela = video && (!preVideoTentou || pertoDoFim) ? 60.0 : 10.0;
+  if (!player_janela_proximo(janela)) return;
+#ifdef NV_ANDROID
+  // Adiar sem marcar como tentado. O mesmo episodio pode recuperar a
+  // margem antes dos creditos, sem precisar de mais um toque.
+  if (!proximopreparo_tem_margem()) return;
+#endif
+  if (!iniciou) addons_capturar_escopo(&escopo);
   player_episodio_atual(&t, &e);
   if (t < 0 || e <= 0) return;
   base = cat_episodios(idx, &n);
@@ -412,7 +450,7 @@ static void prepararProximo(int ehSerie, double resta) {
       preVideoTentou = 1;
       proximopreparo_agendar(idx, px->temporada, px->episodio,
                              preEpisodio, preAlvo, &preEscopo);
-    } else if (!preVideoRenovou && resta <= ajustes_proximo_contagem() + 10.0) {
+    } else {
       if (proximopreparo_renovar(preEpisodio, preAlvo)) preVideoRenovou = 1;
     }
     return;
@@ -856,18 +894,18 @@ static float posplayBotaoP5b(float x, float y, const char *rotulo, const char *i
                               float foco, float a, float limite) {
   int tv = serie && layout_tv_ativo();
   float f = anim_clamp(foco, 0.0f, 1.0f);
-  float w0 = fminf(limite, (float)txt_largura(TXT_PAPEL_BODY_L, rotulo) + 96.0f); // 32+22+10+texto+32
-  float w1 = fminf(limite, (float)txt_largura(TXT_PAPEL_T22B, rotulo) + 96.0f);
-  float w = tv ? fmaxf(w0, w1) : anim_mistura(w0, w1, f);
-  GfxRect r = { x, y, w, 60.0f };
-  TxtLinha l0 = txt_linha_corta(TXT_PAPEL_BODY_L, rotulo, 255, 255, 255, 255, w0 - 56.0f);
-  TxtLinha l1 = (tv || f > 0.002f) ? txt_linha_corta(TXT_PAPEL_T22B, rotulo, 255, 255, 255, 255, w1 - 56.0f) : l0;
-  float textoW = tv ? fmaxf((float)l0.w, (float)l1.w) : anim_mistura((float)l0.w, (float)l1.w, f);
+  float w0 = fminf(limite, (float)txt_largura(TXT_CB_22B, rotulo) + 80.0f); // 22+22+10+texto+26
+  float w1 = w0;
+  float w = w0;
+  GfxRect r = { x, y, w, PLR_ACAO_H };
+  TxtLinha l0 = txt_linha_corta(TXT_CB_22B, rotulo, 255, 255, 255, 255, w0 - 54.0f);
+  TxtLinha l1 = l0;
+  float textoW = (float)l0.w;
   float tx = x + (w - textoW - 32.0f) * 0.5f;
   if (tv) {
     unsigned tinta = plr_botao_acetinado(r, f, a);
-    gfx_icone((GfxRect){ tx, y + 19.0f, 22.0f, 22.0f }, icone, GFX_TOK_RGB(tinta), a);
-    plrTextoMorfa(l0, l1, f, tx + 32.0f, y + 30.0f, GFX_TOK_RGB(tinta), a);
+    gfx_icone((GfxRect){ tx, y + 17.0f, 22.0f, 22.0f }, icone, GFX_TOK_RGB(tinta), a);
+    plrTextoMorfa(l0, l1, f, tx + 32.0f, y + 28.0f, GFX_TOK_RGB(tinta), a);
     return w;
   }
   float cr = plrTokMistura(NV_C_GLASS_FG, NV_C_GLASS_BG, f, 0), cg = plrTokMistura(NV_C_GLASS_FG, NV_C_GLASS_BG, f, 1),
@@ -882,8 +920,8 @@ static float posplayBotaoP5b(float x, float y, const char *rotulo, const char *i
     gfx_anel(r, 0.5f, (float)NV_BORDER_FLOW00_HAIRLINE,
              GFX_TOK_RGB(NV_C_GLASS_DIVIDER), GFX_TOK_A(NV_C_GLASS_DIVIDER) * ra);
   }
-  gfx_icone((GfxRect){ tx, y + 19.0f, 22.0f, 22.0f }, icone, cr, cg, cb, a);
-  plrTextoMorfa(l0, l1, f, tx + 32.0f, y + 30.0f, cr, cg, cb, a);
+  gfx_icone((GfxRect){ tx, y + 17.0f, 22.0f, 22.0f }, icone, cr, cg, cb, a);
+  plrTextoMorfa(l0, l1, f, tx + 32.0f, y + 28.0f, cr, cg, cb, a);
   return w;
 }
 
@@ -1020,7 +1058,7 @@ static void posplay_desenharCorpo_(Uint32 agora, float baseY) {
       float by = ilha.y + ilha.h - 48.0f - 60.0f;
       float botoesW = ilha.x + ilha.w - 16.0f - tx;
       float limite = (botoesW - 12.0f) * 0.5f;
-      float secundario = cardA * GFX_TOK_A(NV_C_GLASS_FG_66);
+      float secundario = cardA * plrui_apoio(GFX_TOK_A(NV_C_GLASS_FG_66));
       int emSala = juntos_no_player(), podeCtrl = !emSala || juntos_pode_controlar();
       const JsMotor *jm = emSala ? juntos_motor() : NULL;
       int temMembros = emSala && jm && jm->temSala && jm->sala.n > 0;
@@ -1066,9 +1104,9 @@ static void posplay_desenharCorpo_(Uint32 agora, float baseY) {
             if (p->on) { ativos++; if (pronto) prontos++; }
             rec_avatar((GfxRect){ mx, my, 26.0f, 26.0f }, p->av, p->nome, p->id, (p->on ? 1.0f : 0.45f) * cardA);
             gfx_cor((GfxRect){ mx + 18.0f, my + 18.0f, 8.0f, 8.0f }, 0.5f,
-                    !p->on ? 0.5f : pronto ? GFX_TOK_R(NV_C_STATUS_GREEN) : GFX_TOK_R(NV_C_AMBER),
-                    !p->on ? 0.5f : pronto ? GFX_TOK_G(NV_C_STATUS_GREEN) : GFX_TOK_G(NV_C_AMBER),
-                    !p->on ? 0.5f : pronto ? GFX_TOK_B(NV_C_STATUS_GREEN) : GFX_TOK_B(NV_C_AMBER), cardA);
+                    !p->on ? 0.5f : pronto ? GFX_TOK_R(NV_C_PRESSURE_OK) : GFX_TOK_R(NV_C_PRESSURE_WARN),
+                    !p->on ? 0.5f : pronto ? GFX_TOK_G(NV_C_PRESSURE_OK) : GFX_TOK_G(NV_C_PRESSURE_WARN),
+                    !p->on ? 0.5f : pronto ? GFX_TOK_B(NV_C_PRESSURE_OK) : GFX_TOK_B(NV_C_PRESSURE_WARN), cardA);
             mx += 32.0f;
           }
           { char mst[64];
@@ -1119,6 +1157,7 @@ static void posplay_desenharCorpo_(Uint32 agora, float baseY) {
     gfx_cor((GfxRect){ 0.0f, 0.0f, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, GFX_TOK_A(veuTok) * a);
     plrVeuBase(NV_TELA_W, NV_TELA_H, 520.0f, 0.0f, 0.45f, 0.55f * a, 0.85f * a);
     { float kx = ilha.x + 34.0f, yc = y + 15.0f;
+      plrui_sombra_texto(kx, yc - 15.0f, 420.0f, 30.0f, a);
       float kickerW = plrui_kicker("Mais como este", kx, yc - 9.0f, GFX_TOK_BYTES(NV_C_GLASS_FG), a * 0.66f);
       if (telefoneui_ativo()) yc += 34.0f;
       else kx += kickerW + 16.0f;
@@ -1161,7 +1200,7 @@ static void posplay_desenharCorpo_(Uint32 agora, float baseY) {
                                       extras_relacionado_poster(i));
       GLuint t = po[0] ? tex_obter_larg(po, 420.0f) : 0;
       float f = foco_vivo(&foco, i, i == foco);   // o cartaz sobe e desce no lugar
-      float k = red ? 1.0f : anim_mistura(1.0f, NV_FOCUS_SCALE, f);
+      float k = red ? 1.0f : anim_mistura(1.0f, 1.08f, f);
       float baseW = telefoneui_ativo() ? 182.0f : 384.0f;
       float baseH = telefoneui_ativo() ? 273.0f : 216.0f;
       float gapC = telefoneui_ativo() ? 30.0f : 28.0f;
