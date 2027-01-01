@@ -1,0 +1,107 @@
+name: Sync upstream integracao/2.1
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-upstream-integracao-2-1
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out destination
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch both branches
+        id: refs
+        run: |
+          git fetch origin main
+          git fetch --no-tags https://github.com/iqui27/nuvio-native-legacy.git \
+            refs/heads/integracao/2.1:refs/remotes/upstream/integracao/2.1
+          echo "base=$(git rev-parse refs/remotes/origin/main)" >> "$GITHUB_OUTPUT"
+          echo "upstream=$(git rev-parse refs/remotes/upstream/integracao/2.1)" >> "$GITHUB_OUTPUT"
+
+      - name: Merge upstream into a review branch
+        id: merge
+        env:
+          BASE_SHA: ${{ steps.refs.outputs.base }}
+          UPSTREAM_SHA: ${{ steps.refs.outputs.upstream }}
+        run: |
+          set -euo pipefail
+          branch=automation/sync-integracao-2.1
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git merge-base --is-ancestor "$UPSTREAM_SHA" "$BASE_SHA"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Upstream is already included in main."
+            exit 0
+          fi
+
+          git switch --create "$branch" "$BASE_SHA"
+          git merge --no-edit -X ours "$UPSTREAM_SHA"
+          if git diff --quiet "$BASE_SHA" HEAD; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Upstream has no content changes to propose."
+            exit 0
+          fi
+
+          existing=$(git ls-remote --heads origin "refs/heads/$branch" | cut -f1)
+          if [ -n "$existing" ]; then
+            git push --force-with-lease="refs/heads/$branch:$existing" \
+              origin "HEAD:refs/heads/$branch"
+          else
+            git push --force-with-lease="refs/heads/$branch:" \
+              origin "HEAD:refs/heads/$branch"
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update review pull request
+        if: steps.merge.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ steps.refs.outputs.base }}
+          UPSTREAM_SHA: ${{ steps.refs.outputs.upstream }}
+        run: |
+          set -euo pipefail
+          title="Sync upstream integracao/2.1"
+          body=$(mktemp)
+          trap 'rm -f "$body"' EXIT
+          cat > "$body" <<EOF
+          ## Summary
+          - Target branch: \`main\`
+          - Base SHA: \`$BASE_SHA\`
+          - Scope: sync from \`iqui27/nuvio-native-legacy\` \`integracao/2.1\` at \`$UPSTREAM_SHA\`; destination files win merge conflicts.
+
+          ## Spec & Issue Links
+          - \`[spec]\` IDs covered: N/A
+          - Issues / PRs linked: [upstream branch](https://github.com/iqui27/nuvio-native-legacy/tree/integracao/2.1)
+
+          ## Automated Gates (\`tools/run-gates.py\`)
+          - [ ] Portable and module tests: not run by this sync workflow; review and run before merging.
+          - [ ] macOS gates: not run.
+
+          ## Visual Captures & Review
+          - [ ] Before × After captures and visual review
+          - [ ] Pending real-device checks: review on Android TV / TV before merging.
+          EOF
+          sed -i 's/^          //' "$body"
+
+          pr=$(gh pr list --state open --base main \
+            --head automation/sync-integracao-2.1 --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --title "$title" --body-file "$body"
+          else
+            gh pr create --base main --head automation/sync-integracao-2.1 \
+              --title "$title" --body-file "$body"
+          fi
