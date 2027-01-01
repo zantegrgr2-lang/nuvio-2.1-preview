@@ -17,5 +17,5 @@ cc "${sources[@]}" tests/spainel_piso.c -Isrc -o "$tmp/teste" \
   -DNV_TRAKT_CLIENT_ID='"chave-de-teste"' \
   -O1 -g  \
   $(pkg-config --cflags --libs sdl2 SDL2_image SDL2_ttf) -lz -lGL -lm \
-  -Wno-deprecated-declarations 
+  -Wno-deprecated-declarations
 NUVIO_DADOS="$tmp/dados" "$tmp/teste" | grep -vE "^\[(tex|arte|cat|desc|home|salvos|txt|jpeg|t|extras|tex-trace)\]|^(reserva|fonte|catalogo: [0-9]+ (ids|episodios|titulos)|home: )"

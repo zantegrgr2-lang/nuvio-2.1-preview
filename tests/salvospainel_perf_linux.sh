@@ -23,5 +23,5 @@ cc "${sources[@]}" "$aqui/tests/salvospainel_perf.c" -Isrc -o "$tmp/perf" \
   ${flags[@]+"${flags[@]}"} -DNV_TRAKT_CLIENT_ID='"chave-de-teste"' -DNV_SHOT_HOOKS \
   -O2 -g  \
   $(pkg-config --cflags --libs sdl2 SDL2_image SDL2_ttf) -lz -lGL -lm \
-  -Wno-deprecated-declarations 
+  -Wno-deprecated-declarations
 NUVIO_DADOS="$tmp/dados" "$tmp/perf" 2>&1 | grep -vE "^\[(tex|arte|cat|desc|home|salvos|txt)\]"

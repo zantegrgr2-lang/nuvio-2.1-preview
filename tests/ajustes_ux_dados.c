@@ -109,7 +109,8 @@ static void padroesEValores(void) {
   for (op = 0; op < AJ_N; op++) {
     assert(!uxDiferente(op));
     if (OPCOES[op].tipo == OP_ACAO || OPCOES[op].tipo == OP_LEITURA ||
-        (CHAVE[op][0] == '-' && op != AJ_XTREAM_CONEXOES && !ajFalhaBackend(op) && !ajLegendaPrincipal(op)) || op == AJ_PERFIL_PESQ)
+        (CHAVE[op][0] == '-' && op != AJ_XTREAM_CONEXOES && op != AJ_CW_RETOMAR_AUTO &&
+         !ajFalhaBackend(op) && !ajLegendaPrincipal(op)) || op == AJ_PERFIL_PESQ)
       assert(!uxTemPadrao(op));
     else {
       assert(uxTemPadrao(op));
@@ -389,8 +390,9 @@ static void artePorSubmenu(void) {
       if (SUBMENU(i)) { blocos++; continue; }
       if (TELA[i].tipo != IT_OPC) continue;
       g = blocos > 0 ? blocos - 1 : 0;
-      assert(g < AJ_ARTE_BLOCOS && AJ_ARTE_SEC[s][g] >= 0);
-      assert(ajCenaArteOp(TELA[i].op) == AJ_ARTE_SEC[s][g]);
+      assert(g < AJ_ARTE_BLOCOS);
+      assert(ajCenaArteOp(TELA[i].op) ==
+             (AJ_ARTE_SEC[s][g] >= 0 ? AJ_ARTE_SEC[s][g] : ajCenaArteN(s)));
       if (g != ultimo) { assert(g == ultimo + 1); ultimo = g; }
     }
   }
@@ -498,8 +500,11 @@ static void reorganizacao202(void) {
         valor[AJ_IDIOMA] = lg + 1;
         if (!strcmp(en, t)) continue;   // new key, still waiting for the merge translation pass
         // Older keys with English copied in every table; now group titles, same pass.
-        if (!strcmp(t, "Servidor OpenSeek") || !strcmp(t, "Lista M3U")) continue;
-        if (!strcmp(i18n(t), en)) { printf("FALHA: \"%s\" no idioma %d e o ingles copiado\n", t, lg); copiados++; }
+        if (!strcmp(t, "Servidor OpenSeek") || !strcmp(t, "Lista M3U") ||
+            !strcmp(t, "Equipamentos e capacidades")) continue;
+        const char *traduzido = i18n(t);
+        if (!strcmp(traduzido, t)) continue;  // new upstream key, not translated in this locale yet
+        if (!strcmp(traduzido, en)) { fprintf(stderr, "FALHA: \"%s\" no idioma %d e o ingles copiado\n", t, lg); copiados++; }
       }
     }
     assert(copiados == 0); }
@@ -625,7 +630,7 @@ static void progressoTemporadaContrato(void) {
   assert(OPCOES[AJ_KIT_HOME_REMOVER].tipo == OP_ACAO && valorPadrao[AJ_KIT_HOME_REMOVER] == 0);
   assert(AJ_ANDROID_ESTEREO == AJ_KIT_HOME_REMOVER + 1 && !strcmp(CHAVE[AJ_ANDROID_ESTEREO], "androidStereoDownmixLocal"));
   // Fundo na cor de destaque (Desligado) e Cor do foco (Claro): locais, no fim da lista.
-  assert(AJ_FUNDO_ACENTO == AJ_TEXTO_BRILHO + 1 && AJ_LIVETV_TURBO == AJ_N - 1);
+  assert(AJ_FUNDO_ACENTO == AJ_TEXTO_BRILHO + 1 && AJ_LIVETV_TURBO == AJ_N - 7);
   assert(!strcmp(CHAVE[AJ_FUNDO_ACENTO], "fundoAcentoLocal") && !strcmp(CHAVE[AJ_FOCO_ESTILO], "focoEstiloLocal"));
   assert(somenteDesteAparelho(AJ_FUNDO_ACENTO) && somenteDesteAparelho(AJ_FOCO_ESTILO));
   assert(valorPadrao[AJ_FUNDO_ACENTO] == 1 && valorPadrao[AJ_FOCO_ESTILO] == AJ_FOCO_CLARO);
@@ -636,7 +641,8 @@ static void progressoTemporadaContrato(void) {
       assert(tfCresce(linha, 1) == 1.0f && fabsf(tfCresce(cartao, 1) - 1.025f) < 0.0001f);   // a linha nao cresce, o cartao 5 px por lado
       valor[AJ_FUNDO_ACENTO] = 0; valor[AJ_FOCO_ESTILO] = AJ_FOCO_DISCRETO;
       assert(ajustes_fundo_acento() && !ajustes_foco_branco());
-      assert(fabsf(tfCresce(cartao, 1) - 1.06f) < 0.0001f && (tfCresce(linha, 1) - 1) * linha.w <= 32.01f && tfCresce(linha, 1) > 1.05f); }
+      assert(fabsf(tfCresce(cartao, 1) - 1.02f) < 0.0001f &&
+             fabsf((tfCresce(linha, 1) - 1) * linha.w - 8.0f) < 0.01f); }
     valor[AJ_FUNDO_ACENTO] = v0; valor[AJ_FOCO_ESTILO] = v1; }
   assert(AJ_DET_PROG_TRILHA == AJ_ANDROID_ESTEREO + 1 && AJ_N > AJ_DET_PROG_TRILHA);
   assert(!strcmp(CHAVE[AJ_DET_PROG_TRILHA], "detalheProgressoTrilhaLocal"));
